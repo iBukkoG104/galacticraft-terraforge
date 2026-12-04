@@ -1,0 +1,47 @@
+# TerraForge - Italiano
+
+# Nomi delle fasi di terraforming (specifica sezione 4.4)
+terraforge.phase.f0=Sterile
+terraforge.phase.f1=Pressurizzazione
+terraforge.phase.f2=Riscaldamento
+terraforge.phase.f3=Idrosfera
+terraforge.phase.f4=Biosfera
+terraforge.phase.f5=Respirabile
+terraforge.phase.f6=Stabile
+
+# Gas simulati
+terraforge.gas.o2=Ossigeno
+terraforge.gas.n2=Azoto
+terraforge.gas.co2=Anidride carbonica
+terraforge.gas.ch4=Metano
+terraforge.gas.ar=Argon
+terraforge.gas.h2o=Vapore d'acqua
+terraforge.gas.so2=Anidride solforosa
+terraforge.gas.trace=Gas in traccia
+
+# Pannello informativo sulla mappa celeste
+terraforge.gui.title=TerraForge
+terraforge.gui.phase=Fase
+terraforge.gui.pressure=Pressione
+terraforge.gui.temperature=Temperatura
+terraforge.gui.magnetosphere=Magnetosfera
+terraforge.gui.core=Attività del nucleo
+terraforge.gui.water=Acqua
+terraforge.gui.vegetation=Vegetazione
+terraforge.gui.oxygen=Ossigeno
+terraforge.gui.breathable=Respirabile
+terraforge.gui.yes=sì
+terraforge.gui.no=no
+terraforge.gui.locked=consolidato
+terraforge.gui.noData=Nessun dato. Nessuno ci è ancora stato.
+
+# Messaggi
+terraforge.message.phaseChanged=%s è entrato nella fase %s
+
+# Schermata di configurazione
+terraforge.config.simulation=Simulazione
+terraforge.config.breathability=Respirabilità
+terraforge.config.precipitation=Precipitazioni
+terraforge.config.vegetation=Vegetazione
+terraforge.config.phases=Soglie delle fasi
+terraforge.config.pointOfNoReturn=Punto di non ritorno

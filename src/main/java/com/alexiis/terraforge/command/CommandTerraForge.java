@@ -1,0 +1,375 @@
+package com.alexiis.terraforge.command;
+
+import com.alexiis.terraforge.planet.GasType;
+import com.alexiis.terraforge.planet.PlanetManager;
+import com.alexiis.terraforge.planet.PlanetRegistry;
+import com.alexiis.terraforge.planet.PlanetState;
+import com.alexiis.terraforge.planet.TerraformPhase;
+import net.minecraft.command.CommandBase;
+import net.minecraft.command.CommandException;
+import net.minecraft.command.ICommandSender;
+import net.minecraft.command.WrongUsageException;
+import net.minecraftforge.common.DimensionManager;
+import net.minecraft.entity.Entity;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.text.TextComponentString;
+import net.minecraft.util.text.TextFormatting;
+
+import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Administration and debugging commands (specification section 10).
+ *
+ * <p>Permission level 2, so these need operator rights on a server and are available to a single
+ * player in their own world. Creative mode is deliberately not the gate: it is a per-player flag
+ * with no meaning on a dedicated server console, where these commands are most useful.
+ */
+public final class CommandTerraForge extends CommandBase {
+
+    private static final List<String> SUBCOMMANDS = Arrays.asList(
+            "info", "list", "load", "set", "gas", "phase", "reset", "reload", "sync");
+
+    private static final List<String> FIELDS = Arrays.asList(
+            "temperature", "magnetosphere", "core", "water", "vegetation", "irreversible");
+
+    @Override
+    public String getName() {
+        return "terraforge";
+    }
+
+    @Override
+    public String getUsage(ICommandSender sender) {
+        return "/terraforge <info|list|load|set|gas|phase|reset|reload|sync> ...";
+    }
+
+    @Override
+    public int getRequiredPermissionLevel() {
+        return 2;
+    }
+
+    @Override
+    public void execute(MinecraftServer server, ICommandSender sender, String[] args) throws CommandException {
+        if (args.length == 0) {
+            throw new WrongUsageException(this.getUsage(sender));
+        }
+
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        switch (sub) {
+            case "info":
+                this.info(sender, args.length > 1 ? args[1] : resolveBody(sender));
+                return;
+            case "list":
+                this.list(sender);
+                return;
+            case "load":
+                this.load(server, sender, args);
+                return;
+            case "set":
+                this.set(server, sender, args);
+                return;
+            case "gas":
+                this.gas(server, sender, args);
+                return;
+            case "phase":
+                this.phase(server, sender, args);
+                return;
+            case "reset":
+                this.reset(server, sender, args.length > 1 ? args[1] : resolveBody(sender));
+                return;
+            case "reload":
+                PlanetRegistry.reload();
+                reply(sender, TextFormatting.GREEN, "Reloaded planets.json. Existing worlds keep "
+                        + "their saved state; use 'reset' to re-apply starting values.");
+                return;
+            case "sync":
+                PlanetManager.broadcast();
+                reply(sender, TextFormatting.GREEN, "Pushed a state snapshot to all clients.");
+                return;
+            default:
+                throw new WrongUsageException(this.getUsage(sender));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Subcommands
+    // ------------------------------------------------------------------
+
+    private void info(ICommandSender sender, @Nullable String bodyName) throws CommandException {
+        PlanetState state = requireState(bodyName);
+
+        reply(sender, TextFormatting.GOLD, "=== " + state.getBodyName() + " ===");
+        reply(sender, TextFormatting.AQUA, String.format(Locale.ROOT,
+                "phase %s (%s)   terraformVersion %d%s",
+                state.getPhase().name(), state.getPhase().getKey(), state.getTerraformVersion(),
+                state.isIrreversible() ? "   IRREVERSIBLE" : ""));
+        reply(sender, TextFormatting.WHITE, String.format(Locale.ROOT,
+                "pressure %.3f kPa   temperature %.2f C", state.getPressure(), state.getTemperature()));
+        reply(sender, TextFormatting.WHITE, String.format(Locale.ROOT,
+                "magnetosphere %.2f%%   core %.2f%%", state.getMagnetosphere(), state.getCoreActivity()));
+        reply(sender, TextFormatting.WHITE, String.format(Locale.ROOT,
+                "water %.2f%%   vegetation %.2f%%", state.getWaterCoverage(), state.getVegetationCoverage()));
+
+        StringBuilder gases = new StringBuilder("gases:");
+        boolean any = false;
+        for (Map.Entry<GasType, Double> entry : state.getGases().entrySet()) {
+            if (entry.getValue() != null && entry.getValue() > 0.0D) {
+                gases.append(String.format(Locale.ROOT, " %s=%.3f", entry.getKey().getKey(), entry.getValue()));
+                any = true;
+            }
+        }
+        reply(sender, TextFormatting.WHITE, any ? gases.toString() : "gases: none");
+
+        reply(sender, TextFormatting.GRAY, String.format(Locale.ROOT,
+                "breathable %b   precipitation %b   vegetationSustainable %b   pointOfNoReturn %b",
+                state.isBreathable(), state.canPrecipitate(), state.isVegetationSustainable(),
+                state.meetsPointOfNoReturn()));
+    }
+
+    private void list(ICommandSender sender) {
+        reply(sender, TextFormatting.GOLD, "Terraformable bodies (from planets.json):");
+        for (String name : PlanetRegistry.getKnownBodyNames()) {
+            Integer dim = PlanetRegistry.getDimensionId(name);
+            boolean tracked = PlanetManager.getState(name) != null;
+            reply(sender, tracked ? TextFormatting.GREEN : TextFormatting.GRAY,
+                    String.format(Locale.ROOT, "  %s   dimension %s   %s", name,
+                            dim == null ? "unassigned" : dim.toString(),
+                            tracked ? "loaded" : "not visited yet"));
+        }
+    }
+
+    /**
+     * Brings a body's dimension into memory so its state can be read without travelling there.
+     *
+     * <p>A planet's state lives in that dimension's own per-world save data (specification
+     * section 11), so there is nothing to read until the dimension has been loaded at least once.
+     * This is the console equivalent of visiting it. The dimension unloads again on Minecraft's
+     * normal schedule once nothing keeps it alive.
+     */
+    private void load(MinecraftServer server, ICommandSender sender, String[] args) throws CommandException {
+        if (args.length < 2) {
+            throw new WrongUsageException("/terraforge load <body>");
+        }
+        String bodyName = args[1].toLowerCase(Locale.ROOT);
+        if (!PlanetRegistry.isTerraformable(bodyName)) {
+            throw new CommandException("'" + bodyName + "' is not a terraformable body. "
+                    + "Use '/terraforge list'.");
+        }
+        Integer dimension = PlanetRegistry.getDimensionId(bodyName);
+        if (dimension == null) {
+            throw new CommandException("'" + bodyName + "' has no dimension assigned by "
+                    + "Galacticraft, so it cannot be loaded.");
+        }
+
+        if (PlanetManager.getState(bodyName) != null) {
+            reply(sender, TextFormatting.GRAY, bodyName + " is already loaded.");
+            this.info(sender, bodyName);
+            return;
+        }
+
+        DimensionManager.initDimension(dimension);
+        if (server.getWorld(dimension) == null) {
+            throw new CommandException("Galacticraft dimension " + dimension + " for '" + bodyName
+                    + "' refused to initialise.");
+        }
+        reply(sender, TextFormatting.GREEN, "Loaded dimension " + dimension + " for " + bodyName + ".");
+        this.info(sender, bodyName);
+    }
+
+    private void set(MinecraftServer server, ICommandSender sender, String[] args) throws CommandException {
+        if (args.length < 3) {
+            throw new WrongUsageException("/terraforge set <"
+                    + String.join("|", FIELDS) + "> <value> [body]");
+        }
+        String field = args[1].toLowerCase(Locale.ROOT);
+        String bodyName = args.length > 3 ? args[3] : resolveBody(sender);
+        PlanetState state = requireState(bodyName);
+
+        switch (field) {
+            case "temperature":
+                state.setTemperature(parseDouble(args[2]));
+                break;
+            case "magnetosphere":
+                state.setMagnetosphere(parseDouble(args[2]));
+                break;
+            case "core":
+                state.setCoreActivity(parseDouble(args[2]));
+                break;
+            case "water":
+                state.setWaterCoverage(parseDouble(args[2]));
+                break;
+            case "vegetation":
+                state.setVegetationCoverage(parseDouble(args[2]));
+                break;
+            case "irreversible":
+                state.setIrreversible(parseBoolean(args[2]));
+                break;
+            default:
+                throw new WrongUsageException("Unknown field '" + field + "'. Valid: "
+                        + String.join(", ", FIELDS));
+        }
+
+        afterChange(server, sender, state, field + " set");
+    }
+
+    private void gas(MinecraftServer server, ICommandSender sender, String[] args) throws CommandException {
+        if (args.length < 3) {
+            throw new WrongUsageException("/terraforge gas <o2|n2|co2|ch4|ar|h2o|so2|trace> <kPa> [body]");
+        }
+        GasType gas = GasType.byKey(args[1]);
+        if (gas == null) {
+            throw new WrongUsageException("Unknown gas '" + args[1]
+                    + "'. Valid: o2, n2, co2, ch4, ar, h2o, so2, trace");
+        }
+        String bodyName = args.length > 3 ? args[3] : resolveBody(sender);
+        PlanetState state = requireState(bodyName);
+
+        state.setGas(gas, parseDouble(args[2]));
+        afterChange(server, sender, state, gas.getKey() + " set");
+    }
+
+    private void phase(MinecraftServer server, ICommandSender sender, String[] args) throws CommandException {
+        if (args.length < 2) {
+            throw new WrongUsageException("/terraforge phase <f0|f1|f2|f3|f4|f5|f6> [body]");
+        }
+        TerraformPhase phase = TerraformPhase.byKey(args[1]);
+        if (phase == null) {
+            throw new WrongUsageException("Unknown phase '" + args[1] + "'. Valid: f0 through f6");
+        }
+        String bodyName = args.length > 2 ? args[2] : resolveBody(sender);
+        PlanetState state = requireState(bodyName);
+
+        state.setPhase(phase);
+        // A forced phase is a debugging aid, not a simulated outcome: the next simulation tick
+        // re-evaluates it from the values and will move it straight back unless those values
+        // support it. Say so, so the jump not sticking does not look like a bug.
+        reply(sender, TextFormatting.YELLOW, "Phase forced to " + phase.name()
+                + ". The next simulation tick re-evaluates it from the planet's values, so set "
+                + "those too if you want it to stay.");
+        afterChange(server, sender, state, "phase forced");
+    }
+
+    private void reset(MinecraftServer server, ICommandSender sender, @Nullable String bodyName)
+            throws CommandException {
+        PlanetState state = requireState(bodyName);
+        com.alexiis.terraforge.planet.BodyParameters params =
+                PlanetRegistry.getParameters(state.getBodyName());
+        if (params == null) {
+            throw new CommandException("No parameters in planets.json for '" + state.getBodyName() + "'");
+        }
+
+        PlanetState fresh = PlanetState.initial(params);
+        state.setBodyName(fresh.getBodyName());
+        for (GasType gas : GasType.values()) {
+            state.setGas(gas, fresh.getGas(gas));
+        }
+        state.setTemperature(fresh.getTemperature());
+        state.setMagnetosphere(fresh.getMagnetosphere());
+        state.setCoreActivity(fresh.getCoreActivity());
+        state.setWaterCoverage(fresh.getWaterCoverage());
+        state.setVegetationCoverage(fresh.getVegetationCoverage());
+        state.setIrreversible(false);
+        state.setPhase(TerraformPhase.F0);
+
+        afterChange(server, sender, state, "reset to starting values");
+    }
+
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+
+    private void afterChange(MinecraftServer server, ICommandSender sender, PlanetState state,
+                             String what) {
+        PlanetManager.markDirty(server, state.getBodyName());
+        PlanetManager.broadcast();
+        reply(sender, TextFormatting.GREEN, state.getBodyName() + ": " + what + ".");
+    }
+
+    private static PlanetState requireState(@Nullable String bodyName) throws CommandException {
+        if (bodyName == null) {
+            throw new CommandException("Not on a terraformable planet. Name one explicitly, "
+                    + "for example '/terraforge info mars'. Use '/terraforge list' to see them.");
+        }
+        PlanetState state = PlanetManager.getState(bodyName);
+        if (state == null) {
+            if (PlanetRegistry.isTerraformable(bodyName)) {
+                throw new CommandException("'" + bodyName + "' is terraformable but its dimension "
+                        + "has not been loaded yet, so it has no state. Visit it once first.");
+            }
+            throw new CommandException("'" + bodyName + "' is not a terraformable body. "
+                    + "Use '/terraforge list'.");
+        }
+        return state;
+    }
+
+    /** The body the sender is standing on, or {@code null} if that is not a terraformable one. */
+    @Nullable
+    private static String resolveBody(ICommandSender sender) {
+        Entity entity = sender.getCommandSenderEntity();
+        if (entity != null && entity.world != null) {
+            return PlanetRegistry.getBodyName(entity.world.provider.getDimension());
+        }
+        if (sender.getEntityWorld() != null) {
+            return PlanetRegistry.getBodyName(sender.getEntityWorld().provider.getDimension());
+        }
+        return null;
+    }
+
+    private static void reply(ICommandSender sender, TextFormatting colour, String text) {
+        TextComponentString component = new TextComponentString(text);
+        component.getStyle().setColor(colour);
+        sender.sendMessage(component);
+    }
+
+    @Override
+    public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender,
+                                          String[] args, @Nullable BlockPos targetPos) {
+        if (args.length == 1) {
+            return getListOfStringsMatchingLastWord(args, SUBCOMMANDS);
+        }
+
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        List<String> bodies = new ArrayList<>(PlanetRegistry.getKnownBodyNames());
+
+        if ("set".equals(sub)) {
+            if (args.length == 2) {
+                return getListOfStringsMatchingLastWord(args, FIELDS);
+            }
+            if (args.length == 4) {
+                return getListOfStringsMatchingLastWord(args, bodies);
+            }
+        } else if ("gas".equals(sub)) {
+            if (args.length == 2) {
+                List<String> keys = new ArrayList<>();
+                for (GasType gas : GasType.values()) {
+                    keys.add(gas.getKey());
+                }
+                return getListOfStringsMatchingLastWord(args, keys);
+            }
+            if (args.length == 4) {
+                return getListOfStringsMatchingLastWord(args, bodies);
+            }
+        } else if ("phase".equals(sub)) {
+            if (args.length == 2) {
+                List<String> keys = new ArrayList<>();
+                for (TerraformPhase phase : TerraformPhase.values()) {
+                    keys.add(phase.getKey());
+                }
+                return getListOfStringsMatchingLastWord(args, keys);
+            }
+            if (args.length == 3) {
+                return getListOfStringsMatchingLastWord(args, bodies);
+            }
+        } else if (("info".equals(sub) || "reset".equals(sub) || "load".equals(sub))
+                && args.length == 2) {
+            return getListOfStringsMatchingLastWord(args, bodies);
+        }
+
+        return java.util.Collections.emptyList();
+    }
+}

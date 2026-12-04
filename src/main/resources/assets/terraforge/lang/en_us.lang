@@ -1,0 +1,47 @@
+# TerraForge - English (US)
+
+# Terraforming phase names (specification section 4.4)
+terraforge.phase.f0=Sterile
+terraforge.phase.f1=Pressurization
+terraforge.phase.f2=Warming
+terraforge.phase.f3=Hydrosphere
+terraforge.phase.f4=Biosphere
+terraforge.phase.f5=Breathable
+terraforge.phase.f6=Stable
+
+# Simulated gases
+terraforge.gas.o2=Oxygen
+terraforge.gas.n2=Nitrogen
+terraforge.gas.co2=Carbon dioxide
+terraforge.gas.ch4=Methane
+terraforge.gas.ar=Argon
+terraforge.gas.h2o=Water vapour
+terraforge.gas.so2=Sulphur dioxide
+terraforge.gas.trace=Trace gases
+
+# Celestial map info panel
+terraforge.gui.title=TerraForge
+terraforge.gui.phase=Phase
+terraforge.gui.pressure=Pressure
+terraforge.gui.temperature=Temperature
+terraforge.gui.magnetosphere=Magnetosphere
+terraforge.gui.core=Core activity
+terraforge.gui.water=Water
+terraforge.gui.vegetation=Vegetation
+terraforge.gui.oxygen=Oxygen
+terraforge.gui.breathable=Breathable
+terraforge.gui.yes=yes
+terraforge.gui.no=no
+terraforge.gui.locked=locked in
+terraforge.gui.noData=No data. Nobody has been there yet.
+
+# Messages
+terraforge.message.phaseChanged=%s has entered phase %s
+
+# Config screen
+terraforge.config.simulation=Simulation
+terraforge.config.breathability=Breathability
+terraforge.config.precipitation=Precipitation
+terraforge.config.vegetation=Vegetation
+terraforge.config.phases=Phase thresholds
+terraforge.config.pointOfNoReturn=Point of no return
