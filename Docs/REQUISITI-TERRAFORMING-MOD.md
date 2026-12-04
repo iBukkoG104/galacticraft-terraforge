@@ -1,0 +1,379 @@
+# Requisiti — Mod di terraforming per Minecraft 1.12.2 (addon Galacticraft + Extra-Planets)
+
+> **Documento di specifica per agente IA di supporto allo sviluppo.**
+> Versione 1.0 — 2026-12-04
+> Stato: requisiti raccolti con l'autore, da completare nelle sezioni marcate `TBD`.
+
+---
+
+## 0. Istruzioni per l'agente IA
+
+Leggi questo documento **interamente** prima di scrivere codice. Regole operative:
+
+1. **Non inventare nomi di API di Galacticraft o Extra-Planets.** Entrambe le mod non hanno documentazione completa. Prima di usare una classe, un campo o un metodo di GC/EP, verificalo nel sorgente decompilato o su GitHub (Galacticraft è open source). Se non puoi verificarlo, segnalalo invece di tirare a indovinare.
+2. **L'autore ha solide basi di programmazione (Java, C#) ma è la sua prima mod Forge.** Spiega le API Forge e le convenzioni del modding (registry, eventi, packet handler, capability, deferred registration in stile 1.12.2) quando le introduci la prima volta. Non spiegare la sintassi Java di base.
+3. **Procedi per milestone** (sezione 14). Non tentare di implementare tutto in una volta. Ogni milestone deve compilare ed essere testabile in gioco.
+4. **Le prestazioni non sono un dettaglio finale, sono un requisito.** Qualunque modifica massiva del mondo va messa in coda e distribuita su più tick (sezione 8). Una `setBlockState` con flag `3` dentro un ciclo su un chunk intero è da considerarsi un bug.
+5. **Codice e commenti in inglese.** Stringhe di gioco localizzate in `en_us.lang` e `it_it.lang`.
+6. Quando un valore numerico di bilanciamento non è specificato qui, proponilo come `@Config` modificabile, non come costante hardcoded.
+
+---
+
+## 1. Obiettivo del progetto
+
+Mod Forge per **Minecraft 1.12.2**, addon di **Galacticraft 4** ed **Extra-Planets**, che permette di terraformare i pianeti in senso letterale: il giocatore costruisce impianti che alterano **atmosfera, temperatura, magnetosfera e attività del nucleo** del corpo celeste. Le alterazioni innescano conseguenze a catena — precipitazioni, formazione di mari e laghi, comparsa di vegetazione — fino a rendere il pianeta respirabile senza tuta.
+
+Il punto distintivo rispetto al "Terraformer" già presente in Galacticraft (che crea una bolla locale di atmosfera e erba) è che qui si modifica **lo stato persistente del pianeta**, con un modello fisico-chimico semplificato, retroazioni e un punto di non ritorno.
+
+---
+
+## 2. Decisioni già prese
+
+Tutte le voci seguenti sono state confermate dall'autore e **non vanno rimesse in discussione** senza una ragione tecnica forte.
+
+| Ambito | Decisione |
+|---|---|
+| Versione | Minecraft 1.12.2, Forge (consigliato 14.23.5.2859+), Java 8 |
+| Ambito del terraforming | **A fasi**: effetto locale a raggio attorno agli impianti, che diventa planetario superate determinate soglie |
+| Corpi supportati nella v1 | **Luna, Marte, Venere** (gli altri in seguito, con parametri esterni al codice) |
+| Energia | **Sia energia nativa Galacticraft (gJ) sia Forge Energy / RF** |
+| Durata obiettivo | **20-40 ore di gioco** per portare un pianeta da sterile a respirabile |
+| Reversibilità | Il pianeta **regredisce** se gli impianti si fermano, **finché non si supera il punto di non ritorno**; oltre quello si autosostiene |
+| Hardware di gioco | **Macchine singole** per ogni funzione + **versione multiblocco** di ciascuna, molto più efficiente e potente |
+| Vita | **Solo vegetazione.** Nessuno spawn di fauna, nessun insediamento |
+| Multiplayer | **Server-ready dall'inizio**, sincronizzazione client-server corretta |
+| Variabili simulate | Atmosfera (pressione + composizione), temperatura media, magnetosfera + nucleo, acqua/umidità + copertura vegetale |
+| Fonti d'acqua | **Combinate**: ghiaccio importato, impatti di comete/asteroidi ghiacciati, precipitazioni naturali |
+| Resa visiva | **Molto spinta**: cielo, nebbia, nuvole, stelle che sbiadiscono, aurore, HUD/scanner |
+| Gate di progressione | **Nessuno**: basta craftare. Il limite è il costo in risorse ed energia |
+| Mixin / ASM | **Consentiti** dove necessario per agganciarsi a Galacticraft |
+| Lingua | Codice e commenti in inglese; lang `en_us` + `it_it` |
+| Rilascio | Non ancora deciso. Sviluppare **come se dovesse essere pubblicata** (config, traduzioni, compatibilità modpack) |
+
+---
+
+## 3. Stack tecnico
+
+- **Minecraft** 1.12.2
+- **Forge** 14.23.5.2859 o superiore
+- **RetroFuturaGradle (RFG) 2.0.x** come build system, **non** ForgeGradle 2.3. ForgeGradle 2.3 richiede Gradle 4.x e JDK 8 anche per il processo Gradle, combinazione non più supportata dalle versioni recenti di IntelliJ (il supporto Gradle dell'IDE parte da 4.5.1). RFG permette Gradle 9.x su JDK moderno continuando a produrre un mod per 1.12.2
+- Base consigliata: template **CleanroomMC/ForgeDevEnv**, con coremod e mixin già configurabili
+- **Target di compilazione Java 8** per il gioco; il processo Gradle gira su JDK moderno (vedi il template per la versione esatta)
+- **Mappings** stabili (`snapshot` o `stable_39`) — fissare e non cambiare in corsa
+- **Galacticraft 4** per 1.12.2 — **verificato: Galacticraft Legacy 4.0.7** (CurseForge progetto `564236`, file `6364107`, `Galacticraft-1.12.2-4.0.7.jar`). Un unico jar che contiene tre mod distinte: `micdoodlecore` (coremod), `galacticraftcore` (Luna) e `galacticraftplanets` (**Marte e Venere**). Dichiarata in `gradle/scripts/dependencies.gradle` via `rfg.deobf('curse.maven:galacticraft-legacy-564236:6364107')` — RFG 2.0.x non usa `deobfCompile`, che è sintassi ForgeGradle. In `@Mod` servono **sia** `required-after:galacticraftcore` **sia** `required-after:galacticraftplanets`
+- **Extra-Planets** per 1.12.2 — **verificato: 1.12.2-0.8.0** (progetto `241291`, file `5339029`), **dipendenza obbligatoria** (decisione dell'autore, 2026-12-04). Richiede **MJRLegendsLib 1.12.2-1.2.1** (progetto `284331`, file `3344068`), da dichiarare esplicitamente perché CurseMaven non porta metadati transitivi. Nota: tutti e tre i corpi della v1 (Luna, Marte, Venere) provengono da Galacticraft, non da EP; EP contribuisce il sistema radiazioni e armature termiche
+- **Forge**: la versione di compilazione è **14.23.5.2847**, hardcoded in RFG 2.0.3 (`IMinecraftyExtension.getForgeVersion()` è un metodo `default` con uno `switch`, non una `Property`: non è configurabile). Il minimo a runtime è fissato alla stessa 2847, perché è quanto dichiara Galacticraft 4.0.7 stesso e alzarlo renderebbe TerraForge l'unico mod dello stack a rifiutare 2847. Recommended e latest correnti per 1.12.2 sono 14.23.5.2859 e 14.23.5.2864
+- **Mixin per 1.12.2**: Forge non supporta Mixin nativamente prima della 1.17, quindi serve un caricatore di terze parti — **MixinBooter** come dipendenza a runtime, più la configurazione dell'annotation processor lato Gradle (il template RFG la prevede)
+- **IDE**: IntelliJ IDEA 2026.3. Plugin **Minecraft Development** (JetBrains Marketplace) per le ispezioni Mixin, le mapping MCP e l'editor NBT. Se le funzioni Mixin non riconoscono il progetto, esiste un fork di MinecraftDev dedicato a RFG, installabile da repository di plugin personalizzato
+- **JEI** come dipendenza opzionale per le ricette delle macchine
+
+> Nota per l'agente: la versione di Galacticraft per 1.12.2 e quella di Extra-Planets vanno **verificate** sui rispettivi repository/CurseForge prima di scrivere il `build.gradle`. Non assumere numeri di versione.
+
+---
+
+## 4. Modello di simulazione planetaria
+
+### 4.1 Stato persistente per dimensione (`PlanetState`)
+
+Un oggetto per dimensione, salvato in `WorldSavedData` sul **per-world storage** (`world.getPerWorldStorage()`), non sullo storage globale.
+
+| Campo | Tipo | Unità / range | Note |
+|---|---|---|---|
+| `pressure` | double | kPa, 0-200 | **Derivato**: somma delle pressioni parziali |
+| `gases` | EnumMap<Gas, Double> | kPa parziali | `O2`, `N2`, `CO2`, `CH4`, `AR`, `H2O`, `SO2`, `TRACE` |
+| `temperature` | double | °C medi, -250 a +500 | Media planetaria di superficie |
+| `magnetosphere` | double | 0-100 (% terrestre) | Decade senza alimentazione |
+| `coreActivity` | double | 0-100 | Sale lentamente, decade molto lentamente |
+| `waterCoverage` | double | 0-100 % | Frazione di superficie coperta d'acqua |
+| `vegetationCoverage` | double | 0-100 % | Frazione coperta da vegetazione |
+| `phase` | enum | F0-F6 | Fase corrente, vedi 4.4 |
+| `terraformVersion` | int | — | Incrementato a ogni cambio di fase; usato per il catch-up dei chunk |
+| `machineOutput` | transient | — | Contributo per tick degli impianti attivi, ricalcolato |
+
+### 4.2 Valori derivati (ricalcolati, non salvati)
+
+- **Effetto serra**: `greenhouse = k1 * log(1 + CO2_kPa) + k2 * log(1 + CH4_kPa * 25)`
+- **Albedo**: diminuisce con `waterCoverage` e `vegetationCoverage`, aumenta con il ghiaccio superficiale → modificatore di temperatura
+- **Temperatura di equilibrio**: `T_eq = T_base(corpo) + greenhouse - albedoPenalty + contributo impianti termici`. La temperatura reale tende a `T_eq` con inerzia (costante di tempo lunga, così il giocatore vede la transizione)
+- **Tasso di perdita atmosferica**: `loss = lossBase(corpo) * (1 - magnetosphere/100) * (1 + max(0, (T - 0) / 200)) / gravity(corpo)`
+  Pianeti piccoli e caldi senza magnetosfera perdono atmosfera rapidamente: è la ragione di gioco per cui la magnetosfera serve davvero
+- **Radiazione superficiale**: `radiation = radBase(corpo) * (1 - magnetosphere/100) * (1 - min(1, pressure/100))` — si aggancia al sistema di radiazioni di Extra-Planets
+> **Verificato 2026-12-04 — il set di gas non mappa 1:1 su Galacticraft.** `EnumAtmosphericGas` di GC 4.0.7 contiene esattamente `NITROGEN`, `OXYGEN`, `CO2`, `WATER`, `METHANE`, `HYDROGEN`, `HELIUM`, `ARGON`. Mancano **`SO2`** (centrale per Venere) e **`TRACE`**. `GasType` va quindi definito come enum nostro, con una mappatura **parziale** verso `EnumAtmosphericGas` e due valori che non hanno controparte: `SO2` e `TRACE` esistono solo nel nostro modello e non vanno mai scritti nella `composition` di GC.
+
+- **Respirabilità**: vera se `pressure` 60-120 kPa **e** `O2` parziale 16-30 kPa **e** `CO2` parziale < 1 kPa **e** `temperature` tra -20 e +50
+- **Precipitazioni possibili**: `pressure > 55 kPa` **e** `0 < temperature < 45` **e** (`waterCoverage > 2` **o** `H2O` atmosferico > soglia)
+- **Vegetazione sostenibile**: `pressure > 40 kPa` **e** `CO2 > 0.4 kPa` **e** `temperature` tra 0 e 45 **e** `waterCoverage > 4`
+
+### 4.3 Retroazioni biologiche
+
+Quando la vegetazione è sostenibile, cresce verso un massimo determinato da acqua e clima. La vegetazione consuma `CO2` e produce `O2` in proporzione a `vegetationCoverage`. Questa è la pompa che porta il pianeta alla respirabilità **senza** impianti: è il meccanismo che rende possibile il punto di non ritorno.
+
+**Punto di non ritorno** (`phase = F6`, `irreversible = true`): raggiunto quando
+`vegetationCoverage >= 25` **e** `waterCoverage >= 15` **e** `magnetosphere >= 40` **e** la produzione biologica di O₂ supera il tasso di perdita atmosferica.
+Da quel momento la regressione è disattivata e gli impianti possono essere spenti.
+
+### 4.4 Fasi
+
+| Fase | Nome | Condizione d'ingresso | Effetti visibili e di gioco |
+|---|---|---|---|
+| F0 | Sterile | stato iniziale | Come il pianeta base di GC/EP |
+| F1 | Pressurizzazione | `pressure > 10 kPa` | Nebbia leggera, cielo che inizia a schiarire, l'acqua piazzata non evapora più istantaneamente |
+| F2 | Riscaldamento | `temperature > -20 °C` | Ghiaccio stabile in superficie, suono del vento, requisiti di armatura termica attenuati |
+| F3 | Idrosfera | precipitazioni possibili | Nuvole, pioggia, i bacini iniziano a riempirsi, `waterCoverage` cresce |
+| F4 | Biosfera | vegetazione sostenibile | Conversione del suolo, erba e alberi si diffondono, O₂ sale |
+| F5 | Respirabile | condizione di respirabilità | Casco non più necessario, cielo azzurro, stelle sbiadite di giorno |
+| F6 | Stabile | punto di non ritorno | Nessuna regressione, aurore ai poli se magnetosfera alta |
+
+Le fasi sono **monotone crescenti** come `terraformVersion`, ma lo stato può regredire di fase (F5 → F4) prima di F6.
+
+### 4.5 Cadenza di aggiornamento
+
+Il tick di simulazione gira **ogni 20 tick** (1 s) per dimensione caricata, non ogni tick. Nessuna scansione del mondo in questa fase: solo matematica sullo stato.
+
+---
+
+## 5. Parametri iniziali dei corpi celesti
+
+Valori di partenza da esporre in **file di configurazione esterno** (JSON in `config/`), così da aggiungere pianeti senza ricompilare. Quelli sotto sono proposte da bilanciare in gioco.
+
+| Corpo | pressure | gas dominanti | temp | gravity | magnet. | core | difficoltà |
+|---|---|---|---|---|---|---|---|
+| **Luna** | ~0 kPa | — | -120 °C | 0.17 | 0 | 5 | Media: niente da cui partire, gravità bassa → perdita atmosferica alta, serve molta magnetosfera |
+| **Marte** | 0.6 kPa | CO₂ | -60 °C | 0.38 | 0 | 15 | Facile: c'è già CO₂ per l'effetto serra e ghiaccio d'acqua nel sottosuolo |
+| **Venere** | 9000 kPa (saturato) | CO₂, SO₂ | +460 °C | 0.90 | 0 | 60 | Difficile: il problema è **rimuovere** atmosfera e calore, non aggiungerli. Gli scrubber diventano la macchina principale |
+
+> Venere inverte il gameplay: rende utile il ramo "assorbimento gas" delle macchine. Va mantenuto come contrasto progettuale. Per evitare numeri ingestibili, la pressione può essere rappresentata in scala logaritmica nell'interfaccia.
+
+---
+
+## 6. Macchine e multiblocchi
+
+**Regola generale**: ogni funzione ha una **macchina singola** (blocco con GUI, bassa portata, costo energetico per unità alto) e una **versione multiblocco** (struttura grande, portata 4-8×, efficienza energetica molto migliore). Il multiblocco non è obbligatorio ma è l'unico modo realistico di terraformare un pianeta nelle 20-40 ore previste.
+
+| # | Macchina singola | Multiblocco | Funzione |
+|---|---|---|---|
+| 1 | **Gas Injector** | **Atmospheric Injection Array** | Immette un gas in atmosfera consumando taniche di gas (importate da altri pianeti) o il prodotto del fusore di blocchi. Il giocatore seleziona il gas nella GUI |
+| 2 | **Atmospheric Scrubber** | **Scrubber Tower** | Rimuove un gas dall'atmosfera, restituendolo in taniche. Essenziale su Venere |
+| 3 | **Magnetic Field Generator** | **Planetary Dynamo Ring** | Alza `magnetosphere` finché alimentato. Il multiblocco è una grande struttura ad anello, molto esosa di energia |
+| 4 | **Core Stimulator** | **Deep Core Resonator** | Alza `coreActivity`, che a sua volta sostiene la magnetosfera a costo energetico ridotto. Richiede costruzione in profondità (sotto una certa `y`) |
+| 5 | **Thermal Regulator** | **Climate Control Complex** | Riscalda o raffredda direttamente. Costoso: va usato come correzione fine, non come motore principale (il motore è l'effetto serra) |
+| 6 | **Ice Sublimator** | **Hydrosphere Vaporizer** | Converte blocchi di ghiaccio/acqua in `H2O` atmosferico → umidità e precipitazioni |
+| 7 | **Block Fusion Unit** | **Mass Conversion Plant** | Scompone blocchi in gas: ghiaccio → H₂O/O₂, regolite → O₂ + scorie, sabbia, netherrack ecc. È la fonte "autarchica" di gas, alternativa all'importazione |
+| 8 | — | **Comet Deflector Array** | Solo multiblocco. Chiama l'impatto di un asteroide ghiacciato: iniezione massiccia e istantanea di acqua e calore, con cratere e danni nell'area. Lungo cooldown, costo enorme |
+| 9 | **Biosphere Seeder** | **Terraforming Nursery** | Converte il suolo (regolite → terra → erba) e semina vegetazione nel raggio d'azione; una volta in F4 la diffusione continua da sola |
+| 10 | **Planetary Monitoring Station** | — | Legge e mostra tutte le statistiche del pianeta; alimenta l'HUD e lo scanner portatile |
+
+### 6.1 Requisiti comuni alle macchine
+
+- Accettano **gJ di Galacticraft** e **Forge Energy** (`CapabilityEnergy`). Rapporto di conversione in config
+- Hanno un **raggio d'azione** nelle fasi locali (prima dell'effetto planetario); il raggio è mostrato in GUI
+- Il loro contributo allo stato planetario è registrato in un **registro degli impianti attivi** per dimensione, aggiornato su `onLoad`/`invalidate` del TileEntity, mai ricostruito scansionando il mondo
+- Se un impianto si scarica o viene smontato, il suo contributo va rimosso **subito** (altrimenti il pianeta continua a migliorare a vuoto)
+- GUI con: valore corrente del pianeta, contributo di questa macchina, consumo energetico, tempo stimato alla prossima soglia
+
+### 6.2 Taniche di gas
+
+Serve un item **canister di gas** con il tipo di gas e la quantità in NBT, riempibile dallo Scrubber e dal Block Fusion Unit, svuotabile nel Gas Injector. Verificare se conviene estendere il sistema di canister già presente in Galacticraft invece di crearne uno nuovo.
+
+---
+
+## 7. Integrazione con Galacticraft ed Extra-Planets
+
+Questa è la parte **tecnicamente più rischiosa** del progetto. Va affrontata all'inizio, come milestone a sé: se non si riesce a rendere dinamica la respirabilità, l'intero concetto non funziona.
+
+### 7.1 Punti d'aggancio da verificare nel sorgente
+
+> **Stato: verificato il 2026-12-04** sui jar deobfuscati (GC Legacy 4.0.7, EP 0.8.0, mapping `stable_39`), compilando una classe di prova contro l'API reale. I nomi sotto sono confermati; tre voci della stesura originale erano sbagliate e sono corrette qui.
+
+- `micdoodle8.mods.galacticraft.api.world.IGalacticraftWorldProvider` — l'interfaccia che espone `getCelestialBody()`. La classe base è `micdoodle8.mods.galacticraft.api.prefab.world.gen.WorldProviderSpace`. **`WorldProviderRealisticSpace` non esiste in GC**: è di Extra-Planets, in `com.mjr.extraplanets.api.prefabs.world`
+- `micdoodle8.mods.galacticraft.api.galaxies.CelestialBody` — campo `atmosphere` **public**, più setter **public** `setAtmosphere(AtmosphereInfo)`
+- `micdoodle8.mods.galacticraft.api.world.AtmosphereInfo` — i sei campi di stato sono `private final`, ma hanno tutti un accessor pubblico: `isBreathable()`, `hasPrecipitation()`, `isCorrosive()`, `thermalLevel()`, `windLevel()`, `relativeDensity()`, più `isGasPresent(EnumAtmosphericGas)` e `hasNoGases()`. Costruttore pubblico: `AtmosphereInfo(Boolean isBreathable, boolean hasPrecipitation, boolean isCorrosive, float thermalLevel, float windLevel, float density)` — nota che `isBreathable` è un `Boolean` **nullable**. Il campo `composition` è un `ArrayList<EnumAtmosphericGas>` **public e mutabile**. Non esiste alcun campo "moltiplicatore solare" su questo oggetto
+- **`IAtmosphericGas` non esiste.** Il tipo corretto è `micdoodle8.mods.galacticraft.api.world.EnumAtmosphericGas` (vedi la nota in 4.1 sul set di gas)
+- `micdoodle8.mods.galacticraft.core.util.OxygenUtil` — confermato, per il percorso del danno da soffocamento
+- `WorldProvider#canSnowAt`, `#isRainingAt`, il controllo delle precipitazioni per dimensione
+- Il sistema di **radiazione e armature termiche di Extra-Planets**: `com.mjr.extraplanets.api.world.ISolarRadiationWorld` e `com.mjr.extraplanets.api.item.IRadiationSuit`, da scalare su `radiation` e `temperature` calcolati
+
+### 7.2 Strategia
+
+1. Prima tentare con **eventi Forge, override del WorldProvider e API pubbliche**
+2. Dove l'informazione è statica per corpo celeste, **mutare a runtime** l'oggetto atmosfera del `CelestialBody` in base al `PlanetState` — attenzione: è uno stato condiviso, va aggiornato **sia su server sia su client**, altrimenti il giocatore vede un pianeta respirabile e muore comunque (o viceversa)
+3. **Mixin** dove i punti 1 e 2 non bastano. Ogni mixin va: isolato in un package dedicato, documentato con il motivo, e protetto da controlli di versione di GC in modo da fallire con un messaggio chiaro invece di crashare
+
+> **Verificato 2026-12-04: il punto 2 basta, e il rischio di questa sezione è molto minore del previsto.** Poiché `CelestialBody.atmosphere` è public e `setAtmosphere(...)` è un setter public, la respirabilità dinamica si ottiene **costruendo un `AtmosphereInfo` nuovo dal `PlanetState` e sostituendo l'oggetto intero**. I campi `private final` non sono un ostacolo: non si modificano, si rimpiazza l'istanza. Questa strada è stata compilata con successo contro l'API reale e **non richiede né access transformer né mixin**. `use_mixins` resta quindi `false` in `gradle.properties` fino a che qualcosa lo imponga davvero. Resta valido e non verificato l'avvertimento sulla sincronizzazione client/server: l'oggetto è condiviso e va aggiornato su entrambi i lati.
+
+### 7.3 Compatibilità
+
+- La bolla d'ossigeno locale di Galacticraft deve continuare a funzionare e a **sommarsi** all'atmosfera planetaria, non entrare in conflitto
+- Il Terraformer originale di Galacticraft va lasciato funzionante; se possibile, farne un contributore minore al nuovo sistema
+
+---
+
+## 8. Trasformazione del mondo già generato
+
+Il mondo è già generato: biomi, blocchi e acqua devono essere riscritti **retroattivamente**. Questo è il punto dove si rischia di distruggere le prestazioni.
+
+### 8.1 Architettura obbligatoria
+
+- **Coda persistente di lavoro** per dimensione (`TerraformTaskQueue`), salvata su disco e limitata nella dimensione
+- Ogni chunk salva nei propri dati una `terraformVersion`. Quando un chunk viene caricato, se la sua versione è inferiore a quella del pianeta, viene **accodato** per il catch-up. Niente scansioni globali
+- **Budget per tick** configurabile (es. default 512 operazioni su blocchi per tick per dimensione). Mai superarlo
+- Le modifiche ai blocchi usano flag che **evitano gli aggiornamenti a cascata** (`2 | 16`), con relight e reinvio del chunk ai soli giocatori che lo stanno osservando
+
+### 8.2 Biomi
+
+I biomi di 1.12.2 sono un `byte[]` dentro il `Chunk`, deciso alla generazione. Per cambiarli: riscrivere l'array dei biomi del chunk, marcare il chunk come sporco e **reinviare il pacchetto di chunk** ai client che lo tracciano. Attenzione al limite di 256 ID bioma e alla necessità di registrare biomi "terraformati" propri della mod (es. `Mars Plains`, `Lunar Tundra`).
+
+### 8.3 Acqua
+
+- Livello del mare per pianeta, configurabile (es. `y = 48`)
+- Riempimento tramite **flood fill per chunk** dei blocchi d'aria sotto il livello del mare, connessi a un bacino
+- **Mai usare il flusso idrico vanilla** per allagare: l'acqua va piazzata come sorgente statica, senza tick di fluido. Il flusso vanilla su scala planetaria blocca il server
+- `waterCoverage` cresce in base al volume effettivamente piazzato, non arbitrariamente
+- Gli impatti di comete producono un cratere più un'iniezione locale di ghiaccio/acqua
+
+### 8.4 Vegetazione
+
+- Catena di conversione del suolo: regolite / terreno lunare GC → terra → erba
+- Diffusione tramite handler sui **random tick** dei chunk caricati, con probabilità proporzionale allo scarto tra `vegetationCoverage` attuale e obiettivo
+- Alberi piazzati sporadicamente con i generatori vanilla, con densità legata al bioma terraformato
+- Nessuno spawn di fauna (fuori ambito)
+
+---
+
+## 9. Resa visiva e feedback
+
+Requisito confermato: **molto spinta**.
+
+- **Cielo**: `IRenderHandler` personalizzato per i pianeti supportati, che interpola tra il cielo di GC (nero, stelle piene) e un cielo atmosferico, in funzione di `pressure` e `phase`. Le stelle sbiadiscono di giorno dalla F5
+- **Nebbia**: `EntityViewRenderEvent.FogColors` e `FogDensity`, legati a pressione e composizione (Venere giallastro, Marte rosato, pianeta terraformato azzurro)
+- **Nuvole**: comparsa dalla F3
+- **Precipitazioni**: pioggia/neve secondo temperatura, da F3
+- **Aurore**: particelle/effetto visibile alle alte latitudini quando `magnetosphere > 50`
+- **HUD**: barra o pannello compatto con pressione, O₂, temperatura, fase; richiede uno **scanner portatile** o una Monitoring Station nelle vicinanze — non deve essere sempre a schermo
+- **Suoni ambientali**: vento che compare con la pressione
+- **Notifiche di soglia**: messaggio in chat o toast al cambio di fase, con nome della fase
+
+Tutto il rendering legge **esclusivamente** una copia client-side dello stato planetario (sezione 10). Nessun accesso a dati server dal codice client.
+
+---
+
+## 10. Multiplayer e sincronizzazione
+
+Requisito: server-ready dall'inizio.
+
+- `PlanetState` è **autoritativo sul server**
+- Una copia ridotta e sola lettura è mantenuta sul client, aggiornata da pacchetti al: login, cambio di dimensione, cambio di fase, e periodicamente (max ogni 20 tick, solo se lo stato è cambiato oltre una soglia minima)
+- Il canale di rete è un `SimpleNetworkWrapper` dedicato
+- Le GUI delle macchine sincronizzano i propri dati con il consueto meccanismo dei `Container`, non con pacchetti ad hoc
+- Nessun blocco del thread del server: le code di lavoro restano sul thread principale ma rispettano il budget per tick
+- Comandi lato server per amministrazione e test: lettura dello stato, impostazione di una variabile, salto a una fase, svuotamento della coda. Soggetti a livello di permesso
+
+---
+
+## 11. Persistenza
+
+- `PlanetState` → `WorldSavedData` sul per-world storage della dimensione
+- `TerraformTaskQueue` → salvata con lo stesso meccanismo, con dimensione massima e politica di scarto documentata
+- `terraformVersion` per chunk → dati di chunk della mod
+- **Versioning dei dati**: ogni struttura salvata porta un numero di versione dello schema, con percorso di migrazione. Il mondo di prova dell'autore non va perso a ogni cambio di formato
+
+---
+
+## 12. Prestazioni e vincoli
+
+- Tick di simulazione: 1/secondo per dimensione caricata
+- Budget operazioni blocchi: configurabile, default prudente
+- Nessuna iterazione su tutti i chunk caricati nel tick di simulazione
+- Nessuna allocazione significativa nei percorsi di rendering per frame
+- Il registro degli impianti attivi è mantenuto a eventi, mai ricostruito con scansioni
+- Hardware di riferimento per i test: PC desktop di fascia media, 32 GB di RAM. Il server deve restare utilizzabile anche con più pianeti in terraforming contemporaneo
+
+---
+
+## 13. Struttura del progetto (proposta)
+
+```
+src/main/java/<package>/
+  TerraformingMod.java          # @Mod, proxy, cicli di init
+  config/                       # @Config + caricamento JSON dei corpi celesti
+  planet/
+    PlanetState.java            # stato + serializzazione NBT
+    PlanetSimulation.java       # tick di simulazione, formule, fasi
+    PlanetRegistry.java         # parametri per corpo celeste
+    GasType.java
+  machine/
+    block/ tile/ container/ gui/
+    multiblock/                 # rilevamento e validazione strutture
+  world/
+    TerraformTaskQueue.java
+    BiomeTransformer.java
+    WaterFiller.java
+    VegetationSpreader.java
+  compat/
+    galacticraft/               # aggancio GC, mutazione atmosfera
+    extraplanets/               # radiazione, armature termiche
+    mixin/                      # mixin isolati e documentati
+  network/
+  client/
+    render/ sky/ hud/
+  command/
+src/main/resources/
+  assets/<modid>/lang/en_us.lang, it_it.lang
+  mcmod.info, mixins.<modid>.json
+```
+
+---
+
+## 14. Roadmap a milestone
+
+| M | Obiettivo | Criterio di completamento |
+|---|---|---|
+| **M0** | Setup | ~~Workspace **RetroFuturaGradle 2.0.3** funzionante con GC ed EP come dipendenze, mod vuota che si carica in gioco~~ — **completata il 2026-12-04**: `./gradlew build` produce `terraforge-1.0.0.jar`, e un server dedicato avvia con 11 mod caricate e `[TerraForge]: TerraForge 1.0.0 loading` nel log. (La stesura originale diceva "ForgeGradle 2.3", in contraddizione con la sezione 3.) |
+| **M1** | Stato planetario | ~~`PlanetState` persistente per Luna/Marte/Venere, comandi di lettura e modifica, sincronizzazione client. Nessuna macchina~~ — **completata il 2026-12-04.** Verificato su server dedicato: stato persistente nel per-world storage (riletto identico dopo riavvio del processo), 9 sottocomandi `/terraforge`, transizioni di fase F0→F5, regressione F5→F2 e blocco della regressione a F6. Parametri dei corpi in `config/terraforge/planets.json`. Il pannello sulla mappa celeste è verificato in compilazione ma non a runtime (serve un client con display). |
+| **M2** | Respirabilità dinamica | **La milestone critica.** Impostando O₂ e pressione via comando, il giocatore può togliersi il casco su Marte e soffoca se li si riporta a zero. Risolve il rischio Galacticraft prima di costruire il resto |
+| **M3** | Prime macchine | Gas Injector, Atmospheric Scrubber, Monitoring Station, con energia GC + FE e GUI. Effetto locale a raggio |
+| **M4** | Simulazione completa | Temperatura, effetto serra, magnetosfera, nucleo, perdita atmosferica, fasi F0-F5, regressione, punto di non ritorno. Restanti macchine singole |
+| **M5** | Mondo che reagisce | Coda di lavoro, riscrittura biomi, riempimento d'acqua, diffusione vegetazione. Un pianeta diventa visibilmente verde |
+| **M6** | Resa visiva | Cielo, nebbia, nuvole, precipitazioni, aurore, HUD, suoni |
+| **M7** | Multiblocchi | Versione multiblocco di ogni macchina, Comet Deflector Array |
+| **M8** | Rifinitura | Bilanciamento sulle 20-40 ore, config, traduzioni, compatibilità JEI, ottimizzazione, migrazione dati |
+
+---
+
+## 15. Fuori ambito
+
+Da **non** implementare, nemmeno come extra:
+
+- Spawn di fauna, villaggi, NPC
+- Modifica della gravità o dei parametri orbitali
+- Generazione di dimensioni o pianeti nuovi (si usano quelli di GC/EP)
+- Terraforming inverso dell'Overworld
+- Porting ad altre versioni di Minecraft
+- Sistema di ricerca o albero tecnologico
+- Gestione di claim e permessi per team
+
+---
+
+## 16. Questioni aperte (da completare con l'autore)
+
+1. ~~**Nome della mod e `modid`** — serve prima di M0~~ — **risolto 2026-12-04: TerraForge**, `modid = terraforge`, package `com.alexiis.terraforge`
+2. ~~**Versioni esatte** di Galacticraft 4 ed Extra-Planets in uso~~ — **risolto 2026-12-04**: GC Legacy 4.0.7, ExtraPlanets 1.12.2-0.8.0, MJRLegendsLib 1.12.2-1.2.1. Coordinate CurseForge esatte in sezione 3
+3. ~~Extra-Planets è dipendenza **obbligatoria** o opzionale?~~ — **risolto 2026-12-04: obbligatoria.** Nota: l'ambito v1 funzionerebbe anche con il solo Galacticraft, perché Luna, Marte e Venere sono tutti corpi GC; EP è obbligatoria per scelta dell'autore, per poter usare radiazioni e armature termiche senza guardie `@Optional`
+4. Altre mod presenti nell'ambiente di gioco dell'autore, da tenere in considerazione per la compatibilità
+5. ~~Repository Git: sì/no, pubblico/privato, licenza~~ — **risolto 2026-12-04: sì, repository pubblico, licenza
+   BSD 3-Clause.** `LICENSE` contiene la BSD 3-Clause con copyright Alexiis_Qt; la nota MIT del template
+   CleanroomMC da cui nasce il workspace è conservata in `LICENSE-TemplateDevEnv`, come richiede quella licenza
+   in caso di redistribuzione
+6. Quale agente o strumento IA affiancherà lo sviluppo, e se lavorerà direttamente sul filesystem del progetto
+7. Nomi definitivi in inglese delle macchine (quelli in sezione 6 sono proposte)
+8. I biomi terraformati vanno registrati come biomi nuovi o si riusano quelli vanilla?
+9. ~~**Visibilità dei pianeti non visitati**~~ — **risolto 2026-12-04: opzione b.** Lo stato di un corpo vive nel
+   save data della sua dimensione, come impone la sezione 11; quindi finché quella dimensione non è stata caricata
+   almeno una volta non esiste nulla da leggere. Delle due strade possibili — a) un indice a livello di server
+   accanto allo storage per-dimensione; b) forzare il caricamento di tutti i corpi terraformabili all'avvio — è
+   stata scelta la **b**, per non tenere due copie dello stesso dato autoritativo: due copie della stessa verità
+   prima o poi divergono, e la sezione 11 stabilisce una sola sede per lo stato. Il costo accettato è un numero
+   fisso di dimensioni caricate (tre in v1), costante e non crescente. Implementazione: `PlanetManager.preloadDimensions()`
+   su `FMLServerStartedEvent` — dopo che il mondo esiste e prima che un giocatore possa connettersi, così il primo
+   snapshot che il client riceve è già completo. Disattivabile con `simulation.preloadTerraformableDimensions = false`,
+   e in quel caso il pannello della mappa mostra un segnaposto "nessun dato" per i corpi mai visitati.
