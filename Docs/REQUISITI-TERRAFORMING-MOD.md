@@ -238,6 +238,27 @@ Questa è la parte **tecnicamente più rischiosa** del progetto. Va affrontata a
 
 > **Verificato 2026-12-04: il punto 2 basta, e il rischio di questa sezione è molto minore del previsto.** Poiché `CelestialBody.atmosphere` è public e `setAtmosphere(...)` è un setter public, la respirabilità dinamica si ottiene **costruendo un `AtmosphereInfo` nuovo dal `PlanetState` e sostituendo l'oggetto intero**. I campi `private final` non sono un ostacolo: non si modificano, si rimpiazza l'istanza. Questa strada è stata compilata con successo contro l'API reale e **non richiede né access transformer né mixin**. `use_mixins` resta quindi `false` in `gradle.properties` fino a che qualcosa lo imponga davvero. Resta valido e non verificato l'avvertimento sulla sincronizzazione client/server: l'oggetto è condiviso e va aggiornato su entrambi i lati.
 
+> **Verificato il 2026-12-04 — radiazione e pressione di Extra-Planets sono un sistema a sé, che l'atmosfera di GC
+> non tocca.** `MainHandlerServer.runChecks` è una catena di `instanceof` cablata sul provider:
+> `WorldProviderRealisticSpace` (pianeti EP) usa `getPressureLevel()` e `getSolarRadiationLevel()`; per i pianeti GC
+> ci sono rami espliciti per `WorldProviderMoon`, `WorldProviderMars`, `WorldProviderVenus`,
+> `WorldProviderAsteroids` e `WorldProviderSpaceStation`, e un ramo finale a HashMap per gli altri addon.
+> `checkRadiation(event, player, int livello, List<String> armature)` e `checkPressure(...)` richiedono una tuta EP
+> valida da `Config.SPACE_SUIT_SUPPORTED_ARMOUR`. **Nessun punto di quel percorso legge `CelestialBody.atmosphere`**,
+> quindi terraformare un pianeta non può da solo fermare quei danni: è il confine di M2, non un difetto.
+>
+> Per M4 le due leve sono molto diverse:
+> - **Radiazione: pilotabile.** `Config.MARS_RADIATION_AMOUNT` e simili sono `public static int`, letti a ogni tick,
+>   quindi si scrivono dalla simulazione come si fa con l'atmosfera (`radiation` della sezione 4.2). Attenzione: sono
+>   campi di una config Forge, e un `ConfigChangedEvent` di EP li riscriverebbe — va riapplicato dopo il sync.
+> - **Pressione: non configurabile.** Il livello passato a `checkPressure` per i pianeti GC è un **letterale nel
+>   bytecode** (`bipush 90` per Marte, `100` per Venere), non un campo di config. Le uniche leve dichiarate sono i
+>   booleani globali `Config.GC_PRESSURE` e `Config.PRESSURE`, che valgono per tutti i pianeti GC insieme.
+>   La strada pulita non è toccarli né scrivere un mixin, ma **annullare il danno con un evento Forge**: EP infligge
+>   il danno con `attackEntityFrom(DamageSourceEP.pressure, ...)`, quindi un handler su `LivingAttackEvent` può
+>   cancellarlo per quel solo corpo quando il `PlanetState` dice che la pressione è sufficiente. Lo stesso approccio
+>   vale per `DamageSourceEP.radiation` se si preferisce annullare invece di pilotare la config.
+
 ### 7.3 Compatibilità
 
 - La bolla d'ossigeno locale di Galacticraft deve continuare a funzionare e a **sommarsi** all'atmosfera planetaria, non entrare in conflitto
@@ -414,3 +435,10 @@ Da **non** implementare, nemmeno come extra:
    su `FMLServerStartedEvent` — dopo che il mondo esiste e prima che un giocatore possa connettersi, così il primo
    snapshot che il client riceve è già completo. Disattivabile con `simulation.preloadTerraformableDimensions = false`,
    e in quel caso il pannello della mappa mostra un segnaposto "nessun dato" per i corpi mai visitati.
+10. **La pressione di Extra-Planets va neutralizzata dal terraforming?** (emersa durante la M2, da decidere per M4.)
+    La sezione 4.2 dice che la **radiazione** si aggancia al sistema di EP, e quello è pilotabile. Sulla **pressione**
+    la specifica non dice nulla, e il livello per i pianeti GC è un letterale nel bytecode di EP (vedi la nota in 7.3):
+    l'unico interruttore dichiarato è globale per tutti i pianeti GC. Quindi o un Marte respirabile a 80 kPa continua
+    a pretendere la tuta EP per la pressione — incoerente ma innocuo — oppure si annulla `DamageSourceEP.pressure` con
+    un handler su `LivingAttackEvent`, per quel singolo corpo e solo quando il `PlanetState` lo giustifica.
+    Raccomandazione: la seconda, perché non tocca la config di EP, non richiede mixin e resta per-pianeta.
