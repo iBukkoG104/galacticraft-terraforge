@@ -1,8 +1,11 @@
 package com.alexiis.terraforge.command;
 
+import com.alexiis.terraforge.config.TerraForgeConfig;
+import com.alexiis.terraforge.galacticraft.AtmosphereApplier;
 import com.alexiis.terraforge.planet.GasType;
 import com.alexiis.terraforge.planet.PlanetManager;
 import com.alexiis.terraforge.planet.PlanetRegistry;
+import micdoodle8.mods.galacticraft.api.world.AtmosphereInfo;
 import com.alexiis.terraforge.planet.PlanetState;
 import com.alexiis.terraforge.planet.TerraformPhase;
 import net.minecraft.command.CommandBase;
@@ -33,7 +36,7 @@ import java.util.Map;
 public final class CommandTerraForge extends CommandBase {
 
     private static final List<String> SUBCOMMANDS = Arrays.asList(
-            "info", "list", "load", "set", "gas", "phase", "reset", "reload", "sync");
+            "info", "atmosphere", "list", "load", "set", "gas", "phase", "reset", "reload", "sync");
 
     private static final List<String> FIELDS = Arrays.asList(
             "temperature", "magnetosphere", "core", "water", "vegetation", "irreversible");
@@ -45,7 +48,7 @@ public final class CommandTerraForge extends CommandBase {
 
     @Override
     public String getUsage(ICommandSender sender) {
-        return "/terraforge <info|list|load|set|gas|phase|reset|reload|sync> ...";
+        return "/terraforge <info|atmosphere|list|load|set|gas|phase|reset|reload|sync> ...";
     }
 
     @Override
@@ -91,6 +94,9 @@ public final class CommandTerraForge extends CommandBase {
                 PlanetManager.broadcast();
                 reply(sender, TextFormatting.GREEN, "Pushed a state snapshot to all clients.");
                 return;
+            case "atmosphere":
+                this.atmosphere(sender, args.length > 1 ? args[1] : null);
+                return;
             default:
                 throw new WrongUsageException(this.getUsage(sender));
         }
@@ -129,6 +135,49 @@ public final class CommandTerraForge extends CommandBase {
                 "breathable %b   precipitation %b   vegetationSustainable %b   pointOfNoReturn %b",
                 state.isBreathable(), state.canPrecipitate(), state.isVegetationSustainable(),
                 state.meetsPointOfNoReturn()));
+    }
+
+    /**
+     * Shows what Galacticraft itself currently holds for a body, beside what it shipped with.
+     *
+     * <p>Worth having its own subcommand: {@code info} reports our simulation, which is only half
+     * the question. If a player suffocates on a planet this command calls breathable, the fault
+     * is in the handover to Galacticraft, not in the model — and on a dedicated server this can
+     * be run on both sides to see which one disagrees.
+     */
+    private void atmosphere(ICommandSender sender, @Nullable String bodyName) throws CommandException {
+        PlanetState state = requireState(bodyName);
+        String name = state.getBodyName();
+
+        AtmosphereInfo now = AtmosphereApplier.current(name);
+        AtmosphereInfo baseline = AtmosphereApplier.baseline(name);
+
+        reply(sender, TextFormatting.GOLD, "=== " + name + ": Galacticraft atmosphere ===");
+        if (now == null) {
+            reply(sender, TextFormatting.RED, "Galacticraft has no body with this name.");
+            return;
+        }
+        if (!TerraForgeConfig.atmosphere.applyToGalacticraft) {
+            reply(sender, TextFormatting.YELLOW, "atmosphere.applyToGalacticraft is off: the "
+                    + "values below are Galacticraft's own and the simulation is not driving them.");
+        }
+        reply(sender, TextFormatting.AQUA, describe("now     ", now));
+        reply(sender, TextFormatting.GRAY, describe("shipped ", baseline));
+        reply(sender, TextFormatting.WHITE, String.format(Locale.ROOT,
+                "simulation says breathable %b; Galacticraft says %b",
+                state.isBreathable(), now.isBreathable()));
+    }
+
+    private static String describe(String label, @Nullable AtmosphereInfo info) {
+        if (info == null) {
+            return label + "(not recorded)";
+        }
+        return String.format(Locale.ROOT,
+                "%sbreathable %-5b precipitation %-5b corrosive %-5b thermal %.2f wind %.2f "
+                        + "density %.4f gases %s",
+                label, info.isBreathable(), info.hasPrecipitation(), info.isCorrosive(),
+                info.thermalLevel(), info.windLevel(), info.relativeDensity(),
+                info.composition.isEmpty() ? "none" : info.composition.toString());
     }
 
     private void list(ICommandSender sender) {
@@ -365,8 +414,8 @@ public final class CommandTerraForge extends CommandBase {
             if (args.length == 3) {
                 return getListOfStringsMatchingLastWord(args, bodies);
             }
-        } else if (("info".equals(sub) || "reset".equals(sub) || "load".equals(sub))
-                && args.length == 2) {
+        } else if (("info".equals(sub) || "atmosphere".equals(sub) || "reset".equals(sub)
+                || "load".equals(sub)) && args.length == 2) {
             return getListOfStringsMatchingLastWord(args, bodies);
         }
 

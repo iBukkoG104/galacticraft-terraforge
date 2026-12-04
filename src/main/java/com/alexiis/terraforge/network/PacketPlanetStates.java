@@ -88,8 +88,14 @@ public final class PacketPlanetStates implements IMessage {
                 return null;
             }
             // Never touch client state from the network thread.
-            net.minecraft.client.Minecraft.getMinecraft()
-                    .addScheduledTask(() -> ClientPlanetStates.accept(message.getStates()));
+            net.minecraft.client.Minecraft.getMinecraft().addScheduledTask(() -> {
+                ClientPlanetStates.accept(message.getStates());
+                // The client has its own copies of Galacticraft's CelestialBody objects on a
+                // dedicated server, and nothing else would ever update them. Without this the
+                // player sees a breathable planet in the map and still suffocates, which is
+                // exactly the failure specification section 7.2 warns about.
+                com.alexiis.terraforge.galacticraft.AtmosphereApplier.applyAll(message.getStates());
+            });
             return null;
         }
     }

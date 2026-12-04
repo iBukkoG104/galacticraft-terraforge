@@ -193,6 +193,43 @@ Questa è la parte **tecnicamente più rischiosa** del progetto. Va affrontata a
 - `WorldProvider#canSnowAt`, `#isRainingAt`, il controllo delle precipitazioni per dimensione
 - Il sistema di **radiazione e armature termiche di Extra-Planets**: `com.mjr.extraplanets.api.world.ISolarRadiationWorld` e `com.mjr.extraplanets.api.item.IRadiationSuit`, da scalare su `radiation` e `temperature` calcolati
 
+
+> **Verificato il 2026-12-04 (M2) — la mappa completa da `AtmosphereInfo` al gioco.** Letta dal bytecode di
+> `WorldProviderSpace`, che è la classe base usata da Luna, Marte e Venere. **Ogni** metodo rilegge il campo a
+> ogni chiamata e non mette nulla in cache, quindi sostituire l'oggetto ha effetto dal tick successivo:
+>
+> | Metodo del provider | Legge | Effetto di gioco |
+> |---|---|---|
+> | `hasBreathableAtmosphere()` | `isBreathable()` | **soffocamento e casco** (`GCPlayerHandler.checkOxygen`, per tick) |
+> | `hasNoAtmosphere()` | `hasNoGases()` → `composition` vuota | apertura dei paracadute (le tre classi `EntityTierNRocket`) |
+> | `shouldDisablePrecipitation()` | `!hasPrecipitation()` | pioggia e neve abilitate |
+> | `shouldCorrodeArmor()` | `isCorrosive()` | corrosione dell'armatura |
+> | `getThermalLevelModifier()` | `thermalLevel()` | danno da temperatura; `checkThermalStatus` somma i 4 slot `IItemThermal`, divide per 4 e prende il valore assoluto |
+> | `getWindLevel()` | `windLevel()` | solo estetico: animazione delle bandiere (`ModelFlag`) |
+> | `getSoundVolReductionAmount()` | `relativeDensity()` | 20.0 se ≤ 0, poi 1.0, poi 0.2 sopra 5 |
+> | `getMeteorFrequency()` | `relativeDensity()` | 5.0 se ≤ 0 (piogge frequenti), altrimenti 100.0 |
+> | `isGasPresent(gas)` | `composition` | un Oxygen Collector di GC funziona se `OXYGEN` è presente |
+>
+> **Valori con cui i tre corpi vengono spediti** — `AtmosphereInfo(breathable, precipitation, corrosive, thermal, wind, density)`:
+> Luna `(false, false, false, 0.0, 0.0, 0.0)`, Marte `(false, false, false, -1.0, 0.3, 0.1)`, Venere `(false, true, true, 5.0, 0.3, 54.0)`.
+> **Composizione dei gas**: i corpi la ricevono tramite `CelestialBody.atmosphereComponent(EnumAtmosphericGas)`,
+> un metodo builder — **non** toccando la lista `composition`, quindi cercare mutazioni della lista non li trova.
+> Luna: nessun gas (`hasNoAtmosphere()` vero, i paracadute non si aprono). Marte: `[CO2, ARGON, NITROGEN]`.
+> Venere: `[CO2, NITROGEN]`. Di conseguenza `initialGases` in `planets.json` deve coprire almeno quei gas, anche
+> solo in traccia, altrimenti prendendo noi il controllo dell'atmosfera quei gas scompaiono: `AtmosphereApplier`
+> emette un warning all'avvio se la configurazione di un corpo è più povera di quella che GC gli assegna.
+>
+> **Due limiti da tenere presenti:**
+> 1. `WorldProviderVenus` **sovrascrive** `shouldDisablePrecipitation()` con un `return false` fisso e implementa
+>    `IWeatherProvider` con il proprio sistema di pioggia acida. Su Venere il nostro `hasPrecipitation` non ha
+>    alcun effetto: va affrontato in M6, non con l'oggetto atmosfera.
+> 2. `WorldProviderMoon` e `WorldProviderMars` non sovrascrivono **nessuno** di quei metodi, quindi su Luna e
+>    Marte il controllo è totale.
+>
+> `AtmosphereInfo.isBreathable()` è null-safe: se il campo `Boolean` è `null` ricade su "ossigeno presente e CO₂
+> assente". Noi passiamo sempre un valore esplicito, perché quella ricaduta dichiarerebbe irrespirabile un pianeta
+> con 0.6 kPa di CO₂ per quanto buona sia il resto dell'aria, mentre la sezione 4.2 impone un tetto, non un divieto.
+
 ### 7.2 Strategia
 
 1. Prima tentare con **eventi Forge, override del WorldProvider e API pubbliche**
@@ -330,7 +367,7 @@ src/main/resources/
 |---|---|---|
 | **M0** | Setup | ~~Workspace **RetroFuturaGradle 2.0.3** funzionante con GC ed EP come dipendenze, mod vuota che si carica in gioco~~ — **completata il 2026-12-04**: `./gradlew build` produce `terraforge-1.0.0.jar`, e un server dedicato avvia con 11 mod caricate e `[TerraForge]: TerraForge 1.0.0 loading` nel log. (La stesura originale diceva "ForgeGradle 2.3", in contraddizione con la sezione 3.) |
 | **M1** | Stato planetario | ~~`PlanetState` persistente per Luna/Marte/Venere, comandi di lettura e modifica, sincronizzazione client. Nessuna macchina~~ — **completata il 2026-12-04.** Verificato su server dedicato: stato persistente nel per-world storage (riletto identico dopo riavvio del processo), 9 sottocomandi `/terraforge`, transizioni di fase F0→F5, regressione F5→F2 e blocco della regressione a F6. Parametri dei corpi in `config/terraforge/planets.json`. Il pannello sulla mappa celeste è **verificato a runtime il 2026-12-04**: si vede e si aggiorna dinamicamente su Marte, Venere e Luna, e non appare sui corpi non terraformabili. Nota tecnica: la prima versione disegnava ma era invisibile, perché la mappa celeste imposta la propria proiezione e il proprio depth state con chiamate `GL11` grezze, lasciando sfasata la cache che `GlStateManager` tiene dello stato del driver — una chiamata `GlStateManager` che dovrebbe correggere qualcosa viene inghiottita come no-op. Il pannello ora ricostruisce la proiezione delle GUI con `entityRenderer.setupOverlayRendering()` e imposta ogni stato due volte, grezzo e via `GlStateManager`. Vale per qualsiasi overlay futuro disegnato sopra una GUI di Galacticraft. |
-| **M2** | Respirabilità dinamica | **La milestone critica.** Impostando O₂ e pressione via comando, il giocatore può togliersi il casco su Marte e soffoca se li si riporta a zero. Risolve il rischio Galacticraft prima di costruire il resto |
+| **M2** | Respirabilità dinamica | ~~**La milestone critica.** Impostando O₂ e pressione via comando, il giocatore può togliersi il casco su Marte e soffoca se li si riporta a zero~~ — **implementata il 2026-12-04, verificata a livello di API su server dedicato; resta da confermare in gioco con un giocatore in sopravvivenza.** `AtmosphereApplier` costruisce un `AtmosphereInfo` nuovo dal `PlanetState` e lo sostituisce sul `CelestialBody`: ogni tick sul server, e dall'handler di `PacketPlanetStates` sul client, che su server dedicato ha copie proprie di quegli oggetti statici. Gli oggetti originali vengono ripristinati allo stop del server e alla disconnessione del client, perché sono singleton statici che sopravvivono al mondo. **Parità a F0 verificata**: su Luna identica su ogni campo; su Marte e Venere `thermalLevel`, `windLevel`, `isCorrosive`, `isBreathable` e l'insieme dei gas coincidono esattamente con quelli spediti da GC. La `relativeDensity` differisce nel numero (Marte 0.0062 contro 0.1, Venere 88.82 contro 54) ma GC la confronta solo con le soglie 0 e 5, e ogni corpo ricade nello stesso intervallo, quindi il comportamento è identico. **Dinamica verificata**: su Marte con O₂ 21 kPa, N₂ 58 kPa e 12 °C la respirabilità passa a vera e GC concorda, il `thermalLevel` scende da -1.00 a 0.00 (armatura termica non più necessaria, fase F2 della sezione 4.4) e `OXYGEN` entra nella composizione; riportando O₂ a 0 torna tutto falso. Nuovo sottocomando `/terraforge atmosphere [corpo]` che mostra affiancati lo stato attuale di GC e quello originale, eseguibile su entrambi i lati per capire quale dei due dissente. Nota per il test in gioco: `checkOxygen` salta il controllo in creativa, quindi serve la sopravvivenza. |
 | **M3** | Prime macchine | Gas Injector, Atmospheric Scrubber, Monitoring Station, con energia GC + FE e GUI. Effetto locale a raggio |
 | **M4** | Simulazione completa | Temperatura, effetto serra, magnetosfera, nucleo, perdita atmosferica, fasi F0-F5, regressione, punto di non ritorno. Restanti macchine singole |
 | **M5** | Mondo che reagisce | Coda di lavoro, riscrittura biomi, riempimento d'acqua, diffusione vegetazione. Un pianeta diventa visibilmente verde |

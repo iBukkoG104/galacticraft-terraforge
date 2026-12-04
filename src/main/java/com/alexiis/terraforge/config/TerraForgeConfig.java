@@ -29,6 +29,10 @@ public final class TerraForgeConfig {
     @Config.Comment("Thresholds a planet must meet for a player to breathe unaided")
     public static Breathability breathability = new Breathability();
 
+    @Config.LangKey("terraforge.config.atmosphere")
+    @Config.Comment("How the simulated state is translated into Galacticraft's atmosphere object")
+    public static Atmosphere atmosphere = new Atmosphere();
+
     @Config.LangKey("terraforge.config.precipitation")
     @Config.Comment("Thresholds for rain and snow to be possible")
     public static Precipitation precipitation = new Precipitation();
@@ -64,6 +68,38 @@ public final class TerraForgeConfig {
                 "empty until somebody travels there or an operator runs /terraforge load."})
         @Config.RequiresMcRestart
         public boolean preloadTerraformableDimensions = true;
+    }
+
+    public static final class Atmosphere {
+        @Config.Comment({"Write the simulated state into Galacticraft's CelestialBody.atmosphere.",
+                "Turning this off leaves every planet exactly as Galacticraft shipped it: the",
+                "simulation still runs and the commands still work, but nothing a player can",
+                "feel changes. Only useful for isolating a problem."})
+        public boolean applyToGalacticraft = true;
+
+        @Config.Comment({"Pressure treated as one atmosphere, kPa. Galacticraft's relative density",
+                "is our pressure divided by this, so Earth sea level comes out at 1.0."})
+        @Config.RangeDouble(min = 1.0D, max = 1000.0D)
+        public double oneAtmosphereKpa = 101.325D;
+
+        @Config.Comment({"Minimum partial pressure, kPa, for a gas to count as present in",
+                "Galacticraft's atmosphere composition. Presence there is a yes/no flag that",
+                "drives whether parachutes deploy and whether an Oxygen Collector works.",
+                "The default of 0 means any amount above zero counts, which is what reproduces",
+                "Galacticraft's own composition for the Moon, Mars and Venus exactly. Raise it to",
+                "require a real atmosphere before a gas registers at all."})
+        @Config.RangeDouble(min = 0.0D, max = 100.0D)
+        public double gasPresenceKpa = 0.0D;
+
+        @Config.Comment({"Sulphur dioxide partial pressure, kPa, at or above which the atmosphere",
+                "corrodes armour. Venus starts at 200 kPa, so it stays corrosive until scrubbed."})
+        @Config.RangeDouble(min = 0.0D, max = 10000.0D)
+        public double corrosiveSulphurDioxideKpa = 50.0D;
+
+        @Config.Comment({"Wind level at one atmosphere of pressure. Cosmetic in Galacticraft: it",
+                "drives how flags move. A body never goes below the wind level it shipped with."})
+        @Config.RangeDouble(min = 0.0D, max = 10.0D)
+        public double windLevelAtOneAtmosphere = 0.3D;
     }
 
     public static final class Breathability {

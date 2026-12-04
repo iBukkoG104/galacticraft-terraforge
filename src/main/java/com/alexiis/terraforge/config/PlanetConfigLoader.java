@@ -162,8 +162,14 @@ public final class PlanetConfigLoader {
         entry.atmosphericLossBase = 0.020D;
         entry.radiationBase = 55.0D;
         entry.seaLevel = 48;
-        // Already has thin CO2, so the greenhouse effect has something to work with.
-        entry.initialGases.put(GasType.CO2.getKey(), 0.6D);
+        // Already has thin CO2, so the greenhouse effect has something to work with. The nitrogen
+        // and argon are traces by pressure but they matter: Galacticraft ships Mars with
+        // CO2, ARGON and NITROGEN in its atmosphere composition, and a body whose simulated gas
+        // set is narrower than that would quietly drop gases Galacticraft says are there. The
+        // proportions are the real ones: 95.1% CO2, 2.6% nitrogen, 1.9% argon.
+        entry.initialGases.put(GasType.CO2.getKey(), 0.600D);
+        entry.initialGases.put(GasType.N2.getKey(), 0.016D);
+        entry.initialGases.put(GasType.AR.getKey(), 0.012D);
         return entry;
     }
 

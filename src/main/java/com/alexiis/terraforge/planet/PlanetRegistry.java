@@ -87,6 +87,27 @@ public final class PlanetRegistry {
     }
 
     /**
+     * Galacticraft's own object for a body, or {@code null} if no registered body has that name.
+     *
+     * <p>This is the object whose {@code atmosphere} field drives breathability, so it is what
+     * {@code AtmosphereApplier} writes to. Note that it is a <b>static singleton</b> shared by
+     * every world in the JVM, and in single player by the client and the logical server alike.
+     */
+    @Nullable
+    public static CelestialBody getCelestialBody(String bodyName) {
+        if (bodyName == null) {
+            return null;
+        }
+        String wanted = bodyName.toLowerCase();
+        for (CelestialBody body : GalaxyRegistry.getAllReachableBodies()) {
+            if (body.getName().toLowerCase().equals(wanted)) {
+                return body;
+            }
+        }
+        return null;
+    }
+
+    /**
      * The dimension ID currently assigned to a body, or {@code null} if it has none.
      * Used by the commands to target a planet the player is not standing on.
      */

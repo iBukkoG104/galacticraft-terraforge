@@ -34,6 +34,7 @@ terraforge.gui.yes=sì
 terraforge.gui.no=no
 terraforge.gui.locked=consolidato
 terraforge.gui.noData=Nessun dato. Nessuno ci è ancora stato.
+terraforge.gui.desync=! Galacticraft non concorda - non fidarti
 
 # Messaggi
 terraforge.message.phaseChanged=%s è entrato nella fase %s
@@ -41,6 +42,7 @@ terraforge.message.phaseChanged=%s è entrato nella fase %s
 # Schermata di configurazione
 terraforge.config.simulation=Simulazione
 terraforge.config.breathability=Respirabilità
+terraforge.config.atmosphere=Atmosfera Galacticraft
 terraforge.config.precipitation=Precipitazioni
 terraforge.config.vegetation=Vegetazione
 terraforge.config.phases=Soglie delle fasi

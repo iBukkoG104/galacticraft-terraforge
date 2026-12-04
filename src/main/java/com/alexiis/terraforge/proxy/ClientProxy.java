@@ -2,6 +2,7 @@ package com.alexiis.terraforge.proxy;
 
 import com.alexiis.terraforge.client.CelestialInfoOverlay;
 import com.alexiis.terraforge.client.ClientPlanetStates;
+import com.alexiis.terraforge.galacticraft.AtmosphereApplier;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.event.FMLInitializationEvent;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
@@ -34,6 +35,9 @@ public class ClientProxy extends CommonProxy {
                     && net.minecraft.client.Minecraft.getMinecraft().world == null
                     && !ClientPlanetStates.getAll().isEmpty()) {
                 ClientPlanetStates.clear();
+                // Galacticraft's bodies are static singletons, so a terraformed atmosphere would
+                // otherwise follow the player into the next server they join.
+                AtmosphereApplier.restoreAll();
             }
         }
     }

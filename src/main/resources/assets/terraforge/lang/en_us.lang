@@ -34,6 +34,7 @@ terraforge.gui.yes=yes
 terraforge.gui.no=no
 terraforge.gui.locked=locked in
 terraforge.gui.noData=No data. Nobody has been there yet.
+terraforge.gui.desync=! Galacticraft disagrees - do not trust this
 
 # Messages
 terraforge.message.phaseChanged=%s has entered phase %s
@@ -41,6 +42,7 @@ terraforge.message.phaseChanged=%s has entered phase %s
 # Config screen
 terraforge.config.simulation=Simulation
 terraforge.config.breathability=Breathability
+terraforge.config.atmosphere=Galacticraft atmosphere
 terraforge.config.precipitation=Precipitation
 terraforge.config.vegetation=Vegetation
 terraforge.config.phases=Phase thresholds

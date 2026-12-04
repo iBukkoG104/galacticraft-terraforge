@@ -2,6 +2,7 @@ package com.alexiis.terraforge.planet;
 
 import com.alexiis.terraforge.TerraForge;
 import com.alexiis.terraforge.config.TerraForgeConfig;
+import com.alexiis.terraforge.galacticraft.AtmosphereApplier;
 import com.alexiis.terraforge.network.NetworkHandler;
 import com.alexiis.terraforge.network.PacketPlanetStates;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -50,8 +51,15 @@ public final class PlanetManager {
         return bodyName == null ? null : LIVE.get(bodyName.toLowerCase());
     }
 
-    /** Clears the session caches. Called on server stop so a second world does not inherit them. */
+    /**
+     * Clears the session caches and hands Galacticraft its planets back.
+     *
+     * <p>Called on server stop. The restore matters: Galacticraft's {@code CelestialBody} objects
+     * are static singletons that outlive the world, so without it a terraformed Mars would still
+     * be breathable in the next, untouched save opened in the same session.
+     */
     public static void clear() {
+        AtmosphereApplier.restoreAll();
         LIVE.clear();
         LAST_SENT.clear();
         tickCounter = 0;
@@ -126,6 +134,9 @@ public final class PlanetManager {
         PlanetState state = PlanetStateStorage.getState(world);
         if (state != null) {
             LIVE.put(state.getBodyName(), state);
+            // Straight away, so a player who arrives in the same tick does not get one tick of
+            // the vanilla atmosphere before ours takes over.
+            AtmosphereApplier.apply(state);
             TerraForge.LOGGER.debug("Tracking planet '{}' (dimension {}) at phase {}",
                     state.getBodyName(), world.provider.getDimension(), state.getPhase());
         }
@@ -173,6 +184,12 @@ public final class PlanetManager {
 
         for (Map.Entry<String, PlanetState> entry : LIVE.entrySet()) {
             PlanetState state = entry.getValue();
+
+            // Push the state into Galacticraft before evaluating the phase, so that a command
+            // issued since the last tick is in effect by the time anything reads it. Doing it
+            // unconditionally rather than on change is deliberate: it is one small allocation per
+            // body per second, and it means nothing can leave the two in disagreement.
+            AtmosphereApplier.apply(state);
 
             // M1 has no machines and no dynamics: the tick only keeps the phase consistent with
             // whatever the values currently are. The rates that move those values arrive with M4.

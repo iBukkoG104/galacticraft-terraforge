@@ -1,10 +1,12 @@
 package com.alexiis.terraforge.client;
 
 import com.alexiis.terraforge.TerraForge;
+import com.alexiis.terraforge.galacticraft.AtmosphereApplier;
 import com.alexiis.terraforge.planet.GasType;
 import com.alexiis.terraforge.planet.PlanetRegistry;
 import com.alexiis.terraforge.planet.PlanetState;
 import micdoodle8.mods.galacticraft.api.galaxies.CelestialBody;
+import micdoodle8.mods.galacticraft.api.world.AtmosphereInfo;
 import micdoodle8.mods.galacticraft.core.client.gui.screen.GuiCelestialSelection;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
@@ -137,6 +139,16 @@ public final class CelestialInfoOverlay {
                     + formatPressure(state.getGas(GasType.O2)));
             lines.add(translate("terraforge.gui.breathable") + ": "
                     + translate(state.isBreathable() ? "terraforge.gui.yes" : "terraforge.gui.no"));
+
+            // The one failure specification section 7.2 warns about: Galacticraft's atmosphere
+            // objects are static singletons, and on a dedicated server the client holds its own
+            // copies. If the client's copy is ever left behind, the player reads "breathable"
+            // here and suffocates anyway. Saying so on the panel turns that into something
+            // visible rather than something fatal.
+            AtmosphereInfo galacticraft = AtmosphereApplier.current(body.getName());
+            if (galacticraft != null && galacticraft.isBreathable() != state.isBreathable()) {
+                lines.add(translate("terraforge.gui.desync"));
+            }
         }
 
         ScaledResolution resolution = prepareGuiState(mc);
