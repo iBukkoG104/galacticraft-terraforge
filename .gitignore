@@ -23,3 +23,6 @@ build
 # other
 eclipse
 run
+
+# local MCP server port, machine-specific
+.mcp.json

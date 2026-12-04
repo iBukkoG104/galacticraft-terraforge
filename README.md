@@ -1,21 +1,71 @@
-## TemplateDevEnv
-_For Kotlin see [TemplateDevEnvKt](https://github.com/CleanroomMC/TemplateDevEnvKt)_
+# TerraForge
 
-Template workspace for modding Minecraft 1.12.2. Licensed under MIT, it is made for public use.
+Literal planetary terraforming for **Minecraft 1.12.2**, built on
+[Galacticraft 4](https://www.curseforge.com/minecraft/mc-mods/galacticraft-legacy) and
+[Extra-Planets](https://www.curseforge.com/minecraft/mc-mods/extraplanets).
 
-This template runs on **Java 25**, **Gradle 9.7.0** + **[RetroFuturaGradle](https://github.com/GTNewHorizons/RetroFuturaGradle) 2.0.3** + **Forge 14.23.5.2847**.
+Galacticraft gives every world a fixed atmosphere: the Moon is airless, Mars is thin, Venus is
+lethal, and nothing you build there ever changes that. TerraForge makes those properties
+**persistent, per-planet state you can move**. Raise the pressure, warm the surface, restart the
+core, and the consequences follow the chain all the way to the point where a player can take the
+helmet off and breathe.
 
-With **coremod and mixin support** that is easy to configure.
+## Status
 
-### Instructions:
+In development, milestone by milestone. See
+[`Docs/REQUISITI-TERRAFORMING-MOD.md`](Docs/REQUISITI-TERRAFORMING-MOD.md) for the full
+specification (Italian) and the roadmap.
 
-1. Click `use this template` at the top.
-2. Clone the repository that you have created with this template to your local machine.
-3. Make sure IDEA is using Java 25 for Gradle before you sync the project. Verify this by going to IDEA's `Settings > Build, Execution, Deployment > Build Tools > Gradle > Gradle JVM`.
-4. Open the project folder in IDEA. When prompted, click "Load Gradle Project" as it detects the `build.gradle`, if you weren't prompted, right-click the project's `build.gradle` in IDEA, select `Link Gradle Project`, after completion, hit `Refresh All` in the gradle tab on the right.
-5. Run gradle tasks such as `runClient` and `runServer` in the IDEA gradle tab, or use the auto-imported run configurations like `1. Run Client`.
+| Milestone | What it adds | State |
+|---|---|---|
+| M0 | Workspace, dependencies, mod skeleton | done |
+| M1 | Persistent per-planet state, phases, debug commands, celestial map panel | done |
+| M2 | Dynamic breathability driven by the simulated atmosphere | next |
 
-### Notes:
-- Dependencies script in [gradle/scripts/dependencies.gradle](gradle/scripts/dependencies.gradle), explanations are commented in the file.
-- Publishing script in [gradle/scripts/publishing.gradle](gradle/scripts/publishing.gradle).
-- When writing Mixins on IntelliJ, it is advisable to use latest [MinecraftDev Fork for RetroFuturaGradle](https://github.com/eigenraven/MinecraftDev/releases).
+### What works today
+
+- A `PlanetState` per celestial body — gases, temperature, magnetosphere, core activity, water and
+  vegetation coverage — stored in that dimension's own save data and reread intact across restarts.
+- Seven terraforming phases (F0 sterile → F6 self-sustaining), re-evaluated every simulation tick,
+  with regression allowed until the planet passes the point of no return.
+- `/terraforge <info|list|load|set|gas|phase|reset|reload|sync>` for testing in creative, at
+  permission level 2.
+- A read-only panel in Galacticraft's celestial map showing the selected planet's state.
+
+## Configuration
+
+| File | Holds |
+|---|---|
+| `config/terraforge/general.cfg` | simulation cadence, breathability and phase thresholds |
+| `config/terraforge/planets.json` | starting parameters per celestial body — add bodies without recompiling |
+
+## Building
+
+Requires **JDK 25** for the Gradle daemon (the toolchain still targets Java 8 bytecode):
+
+```bash
+JAVA_HOME=/path/to/jdk-25 ./gradlew build
+```
+
+The jar lands in `build/libs/`. `runClient` / `runObfClient` and `runServer` / `runObfServer`
+launch a development game with Galacticraft, Extra-Planets and the mod already installed; support
+mods for those runs are declared as `runtimeOnly` in
+[`gradle/scripts/dependencies.gradle`](gradle/scripts/dependencies.gradle), because the run
+directory's `mods` folder is rebuilt from scratch on every launch.
+
+## Dependencies
+
+| Mod | Version |
+|---|---|
+| Forge | 14.23.5.2847 or newer |
+| Galacticraft Legacy | 4.0.7 |
+| Extra-Planets | 1.12.2-0.8.0 |
+| MJRLegendsLib | 1.12.2-1.2.1 |
+
+## Licence
+
+BSD 3-Clause — see [`LICENSE`](LICENSE).
+
+The workspace started from [CleanroomMC/ForgeDevEnv](https://github.com/CleanroomMC/TemplateDevEnv),
+whose MIT notice is kept in [`LICENSE-TemplateDevEnv`](LICENSE-TemplateDevEnv). It runs on
+**Gradle 9.7.0** + [RetroFuturaGradle](https://github.com/GTNewHorizons/RetroFuturaGradle) 2.0.3.
