@@ -66,8 +66,14 @@ dependencies {
     // next run. RFG serves the deobfuscated variant to runClient and the original jar to
     // runObfClient automatically, so one declaration covers both.
 
-    // Just Enough Items 4.22.0.1034 - project 238222, file 8964563 (newest 1.12.2 release)
-    runtimeOnly rfg.deobf('curse.maven:jei-238222:8964563')
+    // Just Enough Items 4.24.0.1043 - project 238222, file 9728557
+    // Not the newest *release* (4.22.0.1034, file 8964563) on purpose: that build ships one class,
+    // java/mezz/jei/config/Tags.class, compiled for Java 21, and Forge 1.12.2's bundled ASM 5.2
+    // rejects anything above Java 8. FML then logs an IllegalArgumentException and discards the
+    // whole jar during mod discovery. In 4.24.0.1043 every one of the 417 classes is Java 8, so
+    // the jar reads cleanly. The stray class is a packaging accident in JEI's own build and is
+    // unreachable anyway, since the JVM will not load anything from the restricted java.* package.
+    runtimeOnly rfg.deobf('curse.maven:jei-238222:9728557')
 
     // Mouse Tweaks 2.10 - project 60089, file 2671937 (newest 1.12.2 release; 2.10.1 exists but is beta)
     runtimeOnly rfg.deobf('curse.maven:mouse-tweaks-60089:2671937')

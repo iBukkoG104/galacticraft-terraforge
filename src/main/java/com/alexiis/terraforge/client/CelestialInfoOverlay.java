@@ -215,13 +215,19 @@ public final class CelestialInfoOverlay {
      * third-party GUI from a reflectively read field, so when it does not appear there is nothing
      * to inspect: this turns "no panel" into a line in the log that says which of the three
      * possible causes it was — no selection, no client snapshot, or a body we do not simulate.
+     *
+     * <p>Kept at debug level now that the panel is known to work: the one time it earned its
+     * keep, it took a blank panel from three plausible causes down to one in a single launch.
      */
     private static void diagnoseOnce(GuiScreen screen, String bodyName, PlanetState state) {
+        if (!TerraForge.LOGGER.isDebugEnabled()) {
+            return;
+        }
         String key = bodyName == null ? "<none>" : bodyName.toLowerCase();
         if (!diagnosed.add(key)) {
             return;
         }
-        TerraForge.LOGGER.info("Celestial map panel: screen={}, selectedBody={}, terraformable={}, "
+        TerraForge.LOGGER.debug("Celestial map panel: screen={}, selectedBody={}, terraformable={}, "
                         + "clientSnapshot={}, mirroredBodies={}",
                 screen.getClass().getName(),
                 key,
