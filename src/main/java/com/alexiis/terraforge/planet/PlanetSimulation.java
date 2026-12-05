@@ -341,7 +341,10 @@ public final class PlanetSimulation {
      */
     private static double carbonUptake(PlanetState state) {
         TerraForgeConfig.Biology biology = TerraForgeConfig.biology;
-        double floor = TerraForgeConfig.vegetation.minCarbonDioxide;
+        // Keep the pump clear of the level at which vegetation dies, rather than tapering to
+        // exactly that level: see Biology#carbonDioxideReserveKpa for the measurement.
+        double floor = TerraForgeConfig.vegetation.minCarbonDioxide + Math.max(0.0D,
+                biology.carbonDioxideReserveKpa);
         double taper = Math.max(1.0E-3D, biology.carbonDioxideTaperKpa);
         double headroom = clamp((state.getGas(GasType.CO2) - floor) / taper, 0.0D, 1.0D);
         return biology.photosynthesisKpaPerStep * (state.getVegetationCoverage() / 100.0D) * headroom;

@@ -292,6 +292,19 @@ public final class TerraForgeConfig {
                 "success condition."})
         @Config.RangeDouble(min = 0.001D, max = 1000.0D)
         public double carbonDioxideTaperKpa = 2.0D;
+
+        @Config.Comment({"Carbon dioxide, kPa, that the pump leaves above the level at which",
+                "vegetation dies (vegetation.minCarbonDioxide).",
+                "The taper above is not enough on its own. It reaches zero AT the vegetation",
+                "minimum, so the pump's asymptote is the exact value that kills the biosphere:",
+                "it only slows the approach, and floating-point arithmetic still lands on the",
+                "threshold, after which `co2 > minimum` is false and everything dies. Measured on",
+                "the Moon, whose 60% vegetation ceiling pumps hard enough to get there; Mars",
+                "survived earlier tests only because 20% water caps it at a 40% ceiling.",
+                "This reserve moves the asymptote clear of the threshold, so a mature biosphere",
+                "settles at minimum + reserve and stays alive."})
+        @Config.RangeDouble(min = 0.0D, max = 100.0D)
+        public double carbonDioxideReserveKpa = 0.10D;
     }
 
     public static final class Hazards {
