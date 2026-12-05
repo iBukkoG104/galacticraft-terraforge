@@ -120,6 +120,18 @@ public final class TerraForgeConfig {
         @Config.RangeDouble(min = 0.0D, max = 100.0D)
         public double gasPresenceKpa = 0.0D;
 
+        @Config.Comment({"Keep oxygen out of Galacticraft's gas list until the air is breathable.",
+                "Galacticraft and Extra-Planets both decide whether to draw their heads-up displays",
+                "from OxygenUtil.noAtmosphericCombustion, which is false as soon as oxygen is in the",
+                "composition. On a half-terraformed planet that hides the oxygen, pressure and",
+                "radiation bars all at once while the damage carries on, because the damage is",
+                "judged on breathability instead. Leaving this on makes the bars disappear when",
+                "they stop being needed rather than hours early. Turning it off restores",
+                "Galacticraft's literal reading, at the cost of that confusion; it also lets an",
+                "Oxygen Collector use the flat atmospheric rate instead of its leaf-fed mode before",
+                "the planet is breathable."})
+        public boolean oxygenOnlyWhenBreathable = true;
+
         @Config.Comment({"Sulphur dioxide partial pressure, kPa, at or above which the atmosphere",
                 "corrodes armour. Venus starts at 200 kPa, so it stays corrosive until scrubbed."})
         @Config.RangeDouble(min = 0.0D, max = 10000.0D)
@@ -333,8 +345,21 @@ public final class TerraForgeConfig {
     public static final class Phases {
         @Config.Comment("Total pressure above which the planet enters F1 Pressurization, kPa")
         public double pressurizationPressure = 10.0D;
+
+        @Config.Comment({"And below which, kPa. The upper bound is not in the specification and was",
+                "added because without it the ladder describes only planets being built up, never",
+                "one being cut down: an untouched Venus has 9000 kPa and 460 C, which satisfies",
+                "'pressure above 10' and 'temperature above -20' outright, so it reported phase F2",
+                "Warming on a world whose entire scenario is cooling and scrubbing. A phase is a",
+                "band, not a floor, and an untouched planet belongs at F0 whichever side of the",
+                "habitable range it starts on."})
+        public double pressurizationMaxPressure = 200.0D;
+
         @Config.Comment("Temperature above which the planet enters F2 Warming, degrees C")
         public double warmingTemperature = -20.0D;
+
+        @Config.Comment("And below which, degrees C. See pressurizationMaxPressure for why.")
+        public double warmingMaxTemperature = 50.0D;
     }
 
     public static final class PointOfNoReturn {

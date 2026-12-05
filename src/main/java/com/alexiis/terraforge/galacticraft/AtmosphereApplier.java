@@ -276,11 +276,45 @@ public final class AtmosphereApplier {
      * <p>SO2 and TRACE are skipped because {@code EnumAtmosphericGas} has nothing for them.
      * Writing them is impossible and pretending otherwise would lose the data silently.
      */
+    /**
+     * The Galacticraft gas list for a state.
+     *
+     * <h2>Why oxygen is held back until the air is actually breathable</h2>
+     *
+     * <p>Galacticraft's {@code OxygenUtil.noAtmosphericCombustion} is
+     * {@code !isGasPresent(OXYGEN) && !hasBreathableAtmosphere()}, and both Galacticraft and
+     * Extra-Planets use it as the gate for drawing their heads-up displays. So the first drop of
+     * oxygen we put in the composition makes it false, and Extra-Planets' render tick returns
+     * immediately: the oxygen, pressure <b>and</b> radiation bars all vanish at once. The damage
+     * does not vanish with them, because the oxygen damage is judged on
+     * {@code hasBreathableAtmosphere()} — still false while carbon dioxide is above 1 kPa — and
+     * Extra-Planets' pressure and radiation damage never look at the atmosphere at all. The
+     * player is left dying with no instruments, which was reported from a real session on a Mars
+     * carrying 21 kPa of oxygen and 56 kPa of carbon dioxide.
+     *
+     * <p>Galacticraft is not wrong here: that flag is about <i>combustion</i>, and a planet with
+     * oxygen in its air genuinely does support fire. The mistake is reusing it as "the player
+     * needs no instruments", which no Galacticraft planet could ever expose because none of them
+     * has oxygen present without being fully breathable. A terraformed planet spends hours in
+     * exactly that state.
+     *
+     * <p>So by default oxygen enters the composition only once the atmosphere is breathable, which
+     * makes the bars disappear at the moment they stop being needed instead of hours early. The
+     * price is that an Oxygen Collector on a partly oxygenated planet keeps using its leaf-fed
+     * mode rather than the flat atmospheric rate — it still works, and by then the planet has
+     * vegetation. Set {@code atmosphere.oxygenOnlyWhenBreathable} to false for Galacticraft's
+     * literal reading. Once TerraForge draws its own HUD in M6 this trade-off goes away.
+     */
     private static List<EnumAtmosphericGas> compositionOf(PlanetState state) {
         double threshold = TerraForgeConfig.atmosphere.gasPresenceKpa;
+        boolean holdBackOxygen = TerraForgeConfig.atmosphere.oxygenOnlyWhenBreathable
+                && !state.isBreathable();
         List<EnumAtmosphericGas> gases = new ArrayList<>();
         for (GasType gas : GasType.values()) {
             if (!gas.hasGalacticraftEquivalent()) {
+                continue;
+            }
+            if (gas == GasType.O2 && holdBackOxygen) {
                 continue;
             }
             double partial = state.getGas(gas);

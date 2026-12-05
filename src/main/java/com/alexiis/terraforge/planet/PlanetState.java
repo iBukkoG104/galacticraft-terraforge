@@ -265,10 +265,15 @@ public final class PlanetState {
         if (this.canPrecipitate()) {
             return TerraformPhase.F3;
         }
-        if (this.temperature > TerraForgeConfig.phases.warmingTemperature) {
+        // Both of the lower phases are bands and not floors. See
+        // TerraForgeConfig.Phases.pressurizationMaxPressure: an untouched Venus satisfies both
+        // lower bounds outright and used to report F2 Warming at 460 C.
+        if (this.temperature > TerraForgeConfig.phases.warmingTemperature
+                && this.temperature <= TerraForgeConfig.phases.warmingMaxTemperature) {
             return TerraformPhase.F2;
         }
-        if (this.getPressure() > TerraForgeConfig.phases.pressurizationPressure) {
+        if (this.getPressure() > TerraForgeConfig.phases.pressurizationPressure
+                && this.getPressure() <= TerraForgeConfig.phases.pressurizationMaxPressure) {
             return TerraformPhase.F1;
         }
         return TerraformPhase.F0;
