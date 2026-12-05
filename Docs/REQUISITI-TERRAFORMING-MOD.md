@@ -36,7 +36,7 @@ Tutte le voci seguenti sono state confermate dall'autore e **non vanno rimesse i
 | Versione | Minecraft 1.12.2, Forge (consigliato 14.23.5.2859+), Java 8 |
 | Ambito del terraforming | **A fasi**: effetto locale a raggio attorno agli impianti, che diventa planetario superate determinate soglie |
 | Corpi supportati nella v1 | **Luna, Marte, Venere** (gli altri in seguito, con parametri esterni al codice) |
-| Energia | **Sia energia nativa Galacticraft (gJ) sia Forge Energy / RF** |
+| Energia | **Energia nativa Galacticraft (gJ), Forge Energy / RF, IC2 experimental (EU) e BuildCraft (MJ)**. IC2 e BuildCraft aggiunti il 2026-12-05 su richiesta dell'autore, perché presenti in ogni suo modpack 1.12.2; restano **dipendenze opzionali**, mai obbligatorie, e non compaiono nel classpath di compilazione (vedi 6.1: le fornisce la classe base di Galacticraft) |
 | Durata obiettivo | **20-40 ore di gioco** per portare un pianeta da sterile a respirabile |
 | Reversibilità | Il pianeta **regredisce** se gli impianti si fermano, **finché non si supera il punto di non ritorno**; oltre quello si autosostiene |
 | Hardware di gioco | **Macchine singole** per ogni funzione + **versione multiblocco** di ciascuna, molto più efficiente e potente |
@@ -66,6 +66,11 @@ Tutte le voci seguenti sono state confermate dall'autore e **non vanno rimesse i
 - **Mixin per 1.12.2**: Forge non supporta Mixin nativamente prima della 1.17, quindi serve un caricatore di terze parti — **MixinBooter** come dipendenza a runtime, più la configurazione dell'annotation processor lato Gradle (il template RFG la prevede)
 - **IDE**: IntelliJ IDEA 2026.3. Plugin **Minecraft Development** (JetBrains Marketplace) per le ispezioni Mixin, le mapping MCP e l'editor NBT. Se le funzioni Mixin non riconoscono il progetto, esiste un fork di MinecraftDev dedicato a RFG, installabile da repository di plugin personalizzato
 - **JEI** come dipendenza opzionale per le ricette delle macchine
+- **IndustrialCraft2 experimental** e **BuildCraft**: dipendenze **opzionali di sola compatibilità**, e solo a
+  runtime. Non vanno dichiarate nel build, non vanno nominate nel codice e non vanno aggiunte alle `dependencies`
+  di `@Mod`: la compatibilità energetica arriva per ereditarietà dalla classe base delle macchine di Galacticraft,
+  che le dichiara già con `@Optional.Interface` (vedi 6.1). Per collaudarle in gioco basta metterle nella cartella
+  `mods` di una istanza, senza toccare il workspace
 
 > Nota per l'agente: la versione di Galacticraft per 1.12.2 e quella di Extra-Planets vanno **verificate** sui rispettivi repository/CurseForge prima di scrivere il `build.gradle`. Non assumere numeri di versione.
 
@@ -98,6 +103,7 @@ Un oggetto per dimensione, salvato in `WorldSavedData` sul **per-world storage**
 - **Tasso di perdita atmosferica**: `loss = lossBase(corpo) * (1 - magnetosphere/100) * (1 + max(0, (T - 0) / 200)) / gravity(corpo)`
   Pianeti piccoli e caldi senza magnetosfera perdono atmosfera rapidamente: è la ragione di gioco per cui la magnetosfera serve davvero
 - **Radiazione superficiale**: `radiation = radBase(corpo) * (1 - magnetosphere/100) * (1 - min(1, pressure/100))` — si aggancia al sistema di radiazioni di Extra-Planets
+- **Protezione dalla pressione non più necessaria**: vera se `pressure >= pressureSuitSafeKpa` (config, default **60 kPa**, cioè il minimo della banda di respirabilità). Quando è vera, il danno da pressione di Extra-Planets su quel corpo va annullato (questione aperta 10, risolta). Volutamente **separata** dalla respirabilità: su un pianeta a 70 kPa di sola CO₂ la tuta pressurizzata non serve più, la maschera sì
 > **Verificato 2026-12-04 — il set di gas non mappa 1:1 su Galacticraft.** `EnumAtmosphericGas` di GC 4.0.7 contiene esattamente `NITROGEN`, `OXYGEN`, `CO2`, `WATER`, `METHANE`, `HYDROGEN`, `HELIUM`, `ARGON`. Mancano **`SO2`** (centrale per Venere) e **`TRACE`**. `GasType` va quindi definito come enum nostro, con una mappatura **parziale** verso `EnumAtmosphericGas` e due valori che non hanno controparte: `SO2` e `TRACE` esistono solo nel nostro modello e non vanno mai scritti nella `composition` di GC.
 
 - **Respirabilità**: vera se `pressure` 60-120 kPa **e** `O2` parziale 16-30 kPa **e** `CO2` parziale < 1 kPa **e** `temperature` tra -20 e +50
@@ -165,7 +171,44 @@ Valori di partenza da esporre in **file di configurazione esterno** (JSON in `co
 
 ### 6.1 Requisiti comuni alle macchine
 
-- Accettano **gJ di Galacticraft** e **Forge Energy** (`CapabilityEnergy`). Rapporto di conversione in config
+- Accettano **gJ di Galacticraft**, **Forge Energy** (`CapabilityEnergy`), **EU di IC2 experimental** e **MJ di BuildCraft**
+
+> **Verificato 2026-12-05 su `galacticraft-legacy-564236-6364107.jar` — non serve scrivere nessuna
+> integrazione energetica.** Basta che i TileEntity delle macchine estendano
+> `micdoodle8.mods.galacticraft.core.energy.tile.TileBaseElectricBlockWithInventory`
+> (→ `TileBaseElectricBlock` → `TileBaseUniversalElectrical` → `EnergyStorageTile`). Lettura diretta della
+> tabella delle interfacce del class file di `TileBaseUniversalElectrical`: dichiara già
+> `ic2.api.energy.tile.IEnergySink`, `ic2.api.energy.tile.IEnergyAcceptor`, `buildcraft.api.mj.IMjReceiver`,
+> `mekanism.api.energy.IStrictEnergyOutputter` e `mekanism.api.energy.IStrictEnergyAcceptor`, e implementa
+> Forge Energy con `receiveEnergy`/`canConnectEnergy` più `hasCapability`/`getCapability`. Ereditando, le
+> macchine di TerraForge accettano tutte queste correnti **senza una riga di codice**.
+>
+> Il meccanismo di opzionalità è di Galacticraft, non nostro: la classe porta
+> `@net.minecraftforge.fml.common.Optional.InterfaceList`, con `modid` esatti `ic2`, `buildcraftenergy` e
+> `mekanism`, e il `ModAPITransformer` di FML **rimuove** quelle interfacce al caricamento quando la mod
+> corrispondente non c'è. Da qui due conseguenze vincolanti per noi:
+> 1. **Il `build.gradle` di TerraForge non deve dichiarare né IC2 né BuildCraft**, nemmeno come API di sola
+>    compilazione, e il codice non deve mai nominare un tipo `ic2.*` o `buildcraft.*`. Non servono guardie
+>    `@Optional` nostre: non essendoci riferimenti, non c'è nulla da proteggere. Se un domani servisse toccare
+>    quelle API direttamente, allora sì servirebbero `@Optional.Method` e la dipendenza `compileOnly`.
+> 2. Le macchine **non vanno dichiarate in `@Mod(dependencies = ...)`** rispetto a IC2 e BuildCraft, perché
+>    non sono dipendenze di TerraForge: la relazione è fra loro e Galacticraft.
+>
+> I **rapporti di conversione non sono nostri**: `EnergyConfigHandler` di Galacticraft espone già
+> `IC2_RATIO`, `BC8_INTERNAL_RATIO`/`BC3_RATIO`, `RF_RATIO`, `MEKANISM_RATIO` più gli interruttori
+> `disableIC2Input`/`disableIC2Output`, `disableBuildCraftInput`/`disableBuildCraftOutput`,
+> `disableFEInput`/`disableFEOutput` e i corrispondenti RF e Mekanism, tutti nel file di config di GC.
+> TerraForge **non deve duplicarli**: un secondo rapporto di conversione nella nostra config è una seconda
+> copia della stessa verità, e il giocatore che cambia quello di GC si ritroverebbe le nostre macchine a
+> convertire in modo diverso da tutte le altre dello stack. Per lo stesso motivo le GUI mostrano l'energia
+> con `EnergyDisplayHelper` (`getEnergyDisplayIC2`, `getEnergyDisplayBC`, `getEnergyDisplayRF`,
+> `getEnergyDisplayMek`), che rispetta l'unità scelta dal giocatore nella config di GC.
+>
+> Dettagli da ricordare quando si scriveranno le macchine (M4): `getSinkTier()` della classe base ritorna
+> **3** (alta tensione IC2, 2048 EU/t) e va sovrascritto se una macchina deve accettarne una diversa;
+> l'iscrizione alla rete energetica di IC2 è già gestita dalla base in `initiate()`/`initIC()` e
+> `onChunkUnload()`/`invalidate()`, quindi non va rifatta; `powerHandlerBC` e `IC2surplusInGJ` sono campi
+> della base e non vanno toccati.
 - Hanno un **raggio d'azione** nelle fasi locali (prima dell'effetto planetario); il raggio è mostrato in GUI
 - Il loro contributo allo stato planetario è registrato in un **registro degli impianti attivi** per dimensione, aggiornato su `onLoad`/`invalidate` del TileEntity, mai ricostruito scansionando il mondo
 - Se un impianto si scarica o viene smontato, il suo contributo va rimosso **subito** (altrimenti il pianeta continua a migliorare a vuoto)
@@ -389,12 +432,23 @@ src/main/resources/
 | **M0** | Setup | ~~Workspace **RetroFuturaGradle 2.0.3** funzionante con GC ed EP come dipendenze, mod vuota che si carica in gioco~~ — **completata il 2026-12-04**: `./gradlew build` produce `terraforge-1.0.0.jar`, e un server dedicato avvia con 11 mod caricate e `[TerraForge]: TerraForge 1.0.0 loading` nel log. (La stesura originale diceva "ForgeGradle 2.3", in contraddizione con la sezione 3.) |
 | **M1** | Stato planetario | ~~`PlanetState` persistente per Luna/Marte/Venere, comandi di lettura e modifica, sincronizzazione client. Nessuna macchina~~ — **completata il 2026-12-04.** Verificato su server dedicato: stato persistente nel per-world storage (riletto identico dopo riavvio del processo), 9 sottocomandi `/terraforge`, transizioni di fase F0→F5, regressione F5→F2 e blocco della regressione a F6. Parametri dei corpi in `config/terraforge/planets.json`. Il pannello sulla mappa celeste è **verificato a runtime il 2026-12-04**: si vede e si aggiorna dinamicamente su Marte, Venere e Luna, e non appare sui corpi non terraformabili. Nota tecnica: la prima versione disegnava ma era invisibile, perché la mappa celeste imposta la propria proiezione e il proprio depth state con chiamate `GL11` grezze, lasciando sfasata la cache che `GlStateManager` tiene dello stato del driver — una chiamata `GlStateManager` che dovrebbe correggere qualcosa viene inghiottita come no-op. Il pannello ora ricostruisce la proiezione delle GUI con `entityRenderer.setupOverlayRendering()` e imposta ogni stato due volte, grezzo e via `GlStateManager`. Vale per qualsiasi overlay futuro disegnato sopra una GUI di Galacticraft. |
 | **M2** | Respirabilità dinamica | ~~**La milestone critica.** Impostando O₂ e pressione via comando, il giocatore può togliersi il casco su Marte e soffoca se li si riporta a zero~~ — **implementata il 2026-12-04, verificata a livello di API su server dedicato; resta da confermare in gioco con un giocatore in sopravvivenza.** `AtmosphereApplier` costruisce un `AtmosphereInfo` nuovo dal `PlanetState` e lo sostituisce sul `CelestialBody`: ogni tick sul server, e dall'handler di `PacketPlanetStates` sul client, che su server dedicato ha copie proprie di quegli oggetti statici. Gli oggetti originali vengono ripristinati allo stop del server e alla disconnessione del client, perché sono singleton statici che sopravvivono al mondo. **Parità a F0 verificata**: su Luna identica su ogni campo; su Marte e Venere `thermalLevel`, `windLevel`, `isCorrosive`, `isBreathable` e l'insieme dei gas coincidono esattamente con quelli spediti da GC. La `relativeDensity` differisce nel numero (Marte 0.0062 contro 0.1, Venere 88.82 contro 54) ma GC la confronta solo con le soglie 0 e 5, e ogni corpo ricade nello stesso intervallo, quindi il comportamento è identico. **Dinamica verificata**: su Marte con O₂ 21 kPa, N₂ 58 kPa e 12 °C la respirabilità passa a vera e GC concorda, il `thermalLevel` scende da -1.00 a 0.00 (armatura termica non più necessaria, fase F2 della sezione 4.4) e `OXYGEN` entra nella composizione; riportando O₂ a 0 torna tutto falso. Nuovo sottocomando `/terraforge atmosphere [corpo]` che mostra affiancati lo stato attuale di GC e quello originale, eseguibile su entrambi i lati per capire quale dei due dissente. Nota per il test in gioco: `checkOxygen` salta il controllo in creativa, quindi serve la sopravvivenza. |
-| **M3** | Prime macchine | Gas Injector, Atmospheric Scrubber, Monitoring Station, con energia GC + FE e GUI. Effetto locale a raggio |
-| **M4** | Simulazione completa | Temperatura, effetto serra, magnetosfera, nucleo, perdita atmosferica, fasi F0-F5, regressione, punto di non ritorno. Restanti macchine singole |
+| **M3** | Simulazione completa | Temperatura con inerzia, effetto serra, albedo, magnetosfera, nucleo, perdita atmosferica, fasi F0-F6, regressione, punto di non ritorno, aggancio a radiazione e pressione di Extra-Planets. Ogni numero in config, ogni variabile leggibile e pilotabile da comando: **un pianeta va da F0 a F6 in creativa, senza una sola macchina** |
+| **M4** | Macchine | Gas Injector, Atmospheric Scrubber, Monitoring Station e le restanti macchine singole, con GUI, raggio d'azione, registro degli impianti attivi ed energia (vedi 6.1) |
 | **M5** | Mondo che reagisce | Coda di lavoro, riscrittura biomi, riempimento d'acqua, diffusione vegetazione. Un pianeta diventa visibilmente verde |
 | **M6** | Resa visiva | Cielo, nebbia, nuvole, precipitazioni, aurore, HUD, suoni |
 | **M7** | Multiblocchi | Versione multiblocco di ogni macchina, Comet Deflector Array |
 | **M8** | Rifinitura | Bilanciamento sulle 20-40 ore, config, traduzioni, compatibilità JEI, ottimizzazione, migrazione dati |
+
+> **Ordine di M3 e M4 invertito il 2026-12-05, su decisione dell'autore.** La stesura originale metteva le
+> macchine prima della simulazione completa. L'ordine è stato scambiato: prima si chiude il modello —
+> tutte le variabili, le loro interazioni, i valori di bilanciamento e l'aggancio a Extra-Planets — e si
+> collauda in creativa con i comandi; solo dopo si costruiscono le macchine. La ragione è che una macchina
+> è, dal punto di vista della simulazione, soltanto una sorgente di contributo: scriverla prima che siano
+> fissati il significato e la scala di ciò a cui contribuisce significa bilanciarla due volte e rischiare di
+> cablare nelle macchine ipotesi che la simulazione poi smentisce. Il collaudo da comando, inoltre, isola i
+> difetti del modello da quelli delle GUI, dell'energia e dei TileEntity, che sono una superficie d'errore
+> molto più ampia. Conseguenza pratica: alla fine di M3 il mod è giocabile solo da operatore, e questo è
+> previsto, non un difetto.
 
 ---
 
@@ -418,6 +472,10 @@ Da **non** implementare, nemmeno come extra:
 2. ~~**Versioni esatte** di Galacticraft 4 ed Extra-Planets in uso~~ — **risolto 2026-12-04**: GC Legacy 4.0.7, ExtraPlanets 1.12.2-0.8.0, MJRLegendsLib 1.12.2-1.2.1. Coordinate CurseForge esatte in sezione 3
 3. ~~Extra-Planets è dipendenza **obbligatoria** o opzionale?~~ — **risolto 2026-12-04: obbligatoria.** Nota: l'ambito v1 funzionerebbe anche con il solo Galacticraft, perché Luna, Marte e Venere sono tutti corpi GC; EP è obbligatoria per scelta dell'autore, per poter usare radiazioni e armature termiche senza guardie `@Optional`
 4. Altre mod presenti nell'ambiente di gioco dell'autore, da tenere in considerazione per la compatibilità
+   — **parzialmente risolta 2026-12-05**: **IndustrialCraft2 experimental** e **BuildCraft** sono presenti in
+   ogni modpack 1.12.2 dell'autore e le loro correnti vanno accettate dalle macchine (vedi la decisione in
+   sezione 2 e il meccanismo in 6.1). Restano opzionali: il mod deve funzionare identico senza di loro.
+   L'elenco completo delle altre mod resta da raccogliere
 5. ~~Repository Git: sì/no, pubblico/privato, licenza~~ — **risolto 2026-12-04: sì, repository pubblico, licenza
    BSD 3-Clause.** `LICENSE` contiene la BSD 3-Clause con copyright Alexiis_Qt; la nota MIT del template
    CleanroomMC da cui nasce il workspace è conservata in `LICENSE-TemplateDevEnv`, come richiede quella licenza
@@ -435,10 +493,15 @@ Da **non** implementare, nemmeno come extra:
    su `FMLServerStartedEvent` — dopo che il mondo esiste e prima che un giocatore possa connettersi, così il primo
    snapshot che il client riceve è già completo. Disattivabile con `simulation.preloadTerraformableDimensions = false`,
    e in quel caso il pannello della mappa mostra un segnaposto "nessun dato" per i corpi mai visitati.
-10. **La pressione di Extra-Planets va neutralizzata dal terraforming?** (emersa durante la M2, da decidere per M4.)
-    La sezione 4.2 dice che la **radiazione** si aggancia al sistema di EP, e quello è pilotabile. Sulla **pressione**
-    la specifica non dice nulla, e il livello per i pianeti GC è un letterale nel bytecode di EP (vedi la nota in 7.3):
-    l'unico interruttore dichiarato è globale per tutti i pianeti GC. Quindi o un Marte respirabile a 80 kPa continua
-    a pretendere la tuta EP per la pressione — incoerente ma innocuo — oppure si annulla `DamageSourceEP.pressure` con
-    un handler su `LivingAttackEvent`, per quel singolo corpo e solo quando il `PlanetState` lo giustifica.
-    Raccomandazione: la seconda, perché non tocca la config di EP, non richiede mixin e resta per-pianeta.
+10. ~~**La pressione di Extra-Planets va neutralizzata dal terraforming?**~~ (emersa durante la M2) —
+    **risolta 2026-12-05: sì, va annullata** quando il pianeta raggiunge una pressione ragionevole,
+    perché il contrario non avrebbe senso: un corpo con 80 kPa di atmosfera non è un vuoto, e pretendere
+    la tuta pressurizzata là dove il giocatore può già respirare sarebbe una contraddizione visibile in gioco.
+    Il livello di pressione per i pianeti GC è un letterale nel bytecode di EP (vedi la nota in 7.3) e l'unico
+    interruttore dichiarato è globale per tutti i pianeti GC, quindi la config di EP non è la strada. Si annulla
+    invece `DamageSourceEP.pressure` con un handler su `LivingAttackEvent`, **per quel singolo corpo** e solo
+    quando il `PlanetState` lo giustifica: non tocca la config di EP, non richiede mixin, non ha effetto sui
+    corpi non terraformabili. Soglia in config (`breathability.pressureSuitSafeKpa`, vedi 4.2), **non** legata
+    alla respirabilità completa: la pressione cade prima dell'ossigeno, così esiste una finestra in cui al
+    giocatore serve ancora la maschera ma non più la tuta. È un gradino di progressione desiderabile, non un
+    effetto collaterale.
