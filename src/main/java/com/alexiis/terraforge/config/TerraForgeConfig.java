@@ -166,6 +166,17 @@ public final class TerraForgeConfig {
                 "needs the mask but no longer needs the suit. That gap is the point."})
         @Config.RangeDouble(min = 0.0D, max = 1000.0D)
         public double pressureSuitSafeKpa = 60.0D;
+
+        @Config.Comment({"Total pressure, kPa, above which a pressure suit is needed again.",
+                "The safe level above is a floor, and a floor alone is wrong: `pressure >= 60` is",
+                "also true of an untouched Venus at 9000 kPa, where the hazard is not too little",
+                "pressure but far too much. Without this ceiling TerraForge cancelled",
+                "Extra-Planets' pressure damage on a pristine Venus -- a breach of F0 parity, found",
+                "on 2026-12-05 by reading the `derived` line `suit NOT needed at 9000.000 kPa`.",
+                "Set well above breathability.maxPressure so the suit stays unnecessary across the",
+                "whole breathable band and some way past it."})
+        @Config.RangeDouble(min = 0.0D, max = 100000.0D)
+        public double pressureSuitMaxKpa = 200.0D;
     }
 
     public static final class Climate {
@@ -178,8 +189,15 @@ public final class TerraForgeConfig {
                 "Lower than the carbon dioxide coefficient on purpose. Because the methane term",
                 "is multiplied by methaneWarmingFactor before the logarithm, the first fraction of",
                 "a kilopascal already dominates: at 23 a mere 0.5 kPa of methane was worth 62 C,",
-                "which makes it unusable as a control. A first pass, to be tuned in play."})
-        public double greenhouseMethaneCoefficient = 12.0D;
+                "which makes it unusable as a control.",
+                "Raised from 12 to 18 on 2026-12-05, on the Moon's evidence. Methane is the only",
+                "heat source a finished planet has, because breathability caps CO2 at 1 kPa and so",
+                "caps what CO2 can be worth at about 25 C; a body starting at -120 C must get the",
+                "rest from methane. At 12 the Moon needed 3.797 kPa to hold 10.67 C, which is 5.5%",
+                "of its atmosphere -- above methane's real lower explosive limit in air, next to",
+                "20 kPa of oxygen. At 18 the same warmth costs about 0.8 kPa, near 1% of the",
+                "atmosphere. The cost is that methane is now a sharper control: see 4.2."})
+        public double greenhouseMethaneCoefficient = 18.0D;
 
         @Config.Comment({"How much stronger methane is than carbon dioxide, per the specification.",
                 "This is what makes a breathable planet possible at all: breathability requires",

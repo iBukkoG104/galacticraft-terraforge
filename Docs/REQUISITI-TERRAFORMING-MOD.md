@@ -189,9 +189,14 @@ Un oggetto per dimensione, salvato in `WorldSavedData` sul **per-world storage**
 >   `1.6 * 23 * ln(2)` ≈ **25 °C**: tutto il resto deve venire dal metano. Misurato: a regime la Luna
 >   tiene 10.67 °C con `ch4=3.797` su 69.482 kPa, cioè **il 5.5% dell'atmosfera** — sopra il limite
 >   inferiore di esplosività reale del metano in aria (5%) e in presenza di 20 kPa di ossigeno. È la
->   conseguenza onesta di `greenhouseMethaneCoefficient = 12`. Portarlo a **18** farebbe lo stesso
->   lavoro con 0.80 kPa (1.2% dell'atmosfera), al prezzo di riscrivere le dosi di Marte e Venere.
->   Lasciato a 12 in attesa della decisione dell'autore: è il primo numero da bilanciare in M8.
+>   conseguenza onesta di `greenhouseMethaneCoefficient = 12`. **Portato a 18 il 2026-12-05, su
+>   decisione dell'autore**, e le tre dosi ricalibrate di conseguenza: Marte 1.0 → **0.4**, Venere
+>   0.1 → **0.05**, Luna 5.0 → **1.1**. Tutti e tre restano terraformabili fino a F6 e il metano a
+>   regime scende sotto il punto di guardia: Luna `ch4=0.833` su 66.397 kPa (**1.25%** contro 5.5%),
+>   Marte `ch4=0.346` su 72.344 (0.48% contro 1.3%), Venere `ch4=0.050` su 80.228 (0.06%).
+>   **Il cambio non sposta F0**, perché la serra è calcolata come differenza rispetto a F0: parità
+>   riverificata a -120.00 / -60.00 / 460.00 °C con `greenhouse +0.00` e perdita nulla. Il prezzo è
+>   che il metano è ora un comando più nervoso, cosa che il Gas Injector di M4 deve rispettare.
 > - **Vincolo strutturale: la Luna non è terraformabile senza una magnetosfera tenuta in piedi.**
 >   `magnetosphereDecayPerStep = 0.002` significa 0.12 punti al minuto, cioè un campo al 95% svanito in
 >   ~13 ore di gioco. Su Marte e Venere è tollerabile; sulla Luna no. Con una sola `advance 15000` il
@@ -203,6 +208,17 @@ Un oggetto per dimensione, salvato in `WorldSavedData` sul **per-world storage**
 >   Field Generator non è una macchina fra le altre ma il prerequisito di tutto il resto, e deve poter
 >   funzionare senza presidio. È anche una buona proprietà di design: è il corpo che dimostra perché le
 >   macchine servono.
+
+> **Il controllo di parità F0 ha trovato un quarto difetto, il 2026-12-05: la tuta a pressione era un
+> pavimento e non una banda.** `pressureSuitUnnecessary` era `pressione >= pressureSuitSafeKpa`, e
+> `9000 >= 60` è vero: su una **Venere intonsa** TerraForge annullava il danno da pressione di
+> Extra-Planets, dove il pericolo non è troppa poca pressione ma troppa. Una violazione della parità
+> F0 nascosta in piena vista — l'ha stampata `derived` con `suit NOT needed at 9000.000 kPa`, che è
+> esattamente la ragione per cui quel comando esiste. Aggiunta
+> `breathability.pressureSuitMaxKpa` (default **200 kPa**, ben sopra `maxPressure` perché la tuta
+> resti inutile su tutta la banda respirabile), e la riga di `derived` ora stampa la banda e non la
+> sola soglia. Verificato: Venere intonsa dice `suit needed at 9000.000 kPa (safe band 60.0 to
+> 200.0)` e la radiazione resta a `x1.00`, cioè parità esatta su entrambi i pericoli.
 
 > **Trappola operativa, non di codice: cambiare un default `@Config` non cambia un file di config esistente.**
 > Forge legge il file e non sovrascrive mai un valore già presente; riscrive solo i commenti. Durante M3 due

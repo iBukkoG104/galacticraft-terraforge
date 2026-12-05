@@ -312,7 +312,11 @@ public final class PlanetSimulation {
 
     /** Whether the atmosphere is thick enough that a pressure suit serves no purpose. */
     public static boolean pressureSuitUnnecessary(PlanetState state) {
-        return state.getPressure() >= TerraForgeConfig.breathability.pressureSuitSafeKpa;
+        double pressure = state.getPressure();
+        // A band, not a floor: too much pressure is as much a reason for a suit as too little,
+        // and an untouched Venus sits at 9000 kPa. See Breathability#pressureSuitMaxKpa.
+        return pressure >= TerraForgeConfig.breathability.pressureSuitSafeKpa
+                && pressure <= TerraForgeConfig.breathability.pressureSuitMaxKpa;
     }
 
     /**

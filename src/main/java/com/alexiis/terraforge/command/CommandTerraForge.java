@@ -390,9 +390,10 @@ public final class CommandTerraForge extends CommandBase {
                 epShipped < 0 ? "-" : Integer.toString(epShipped),
                 derived.radiationAttenuation));
         reply(sender, TextFormatting.AQUA, String.format(Locale.ROOT,
-                "pressure     suit %s at %.3f kPa (threshold %.1f)",
+                "pressure     suit %s at %.3f kPa (safe band %.1f to %.1f)",
                 derived.pressureSuitUnnecessary ? "NOT needed" : "needed",
-                state.getPressure(), TerraForgeConfig.breathability.pressureSuitSafeKpa));
+                state.getPressure(), TerraForgeConfig.breathability.pressureSuitSafeKpa,
+                TerraForgeConfig.breathability.pressureSuitMaxKpa));
 
         // The fourth clause of the point of no return is the one worth spelling out: the three
         // coverage thresholds are visible in 'info', this one is not visible anywhere else.
