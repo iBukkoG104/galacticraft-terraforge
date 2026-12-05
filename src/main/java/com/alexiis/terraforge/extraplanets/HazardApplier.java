@@ -143,6 +143,34 @@ public final class HazardApplier {
         }
     }
 
+    /**
+     * The radiation percentage Extra-Planets is actually being given for a body, or -1 if
+     * TerraForge is not driving it.
+     *
+     * <p>Exists because the attenuation on its own is misleading to read. Extra-Planets stores the
+     * amount as a whole percentage and ships 5 for Mars and Venus and 3 for the Moon, so the lever
+     * has only a handful of steps: an attenuation of 5% and one of 9% both come out as zero. The
+     * command prints this number beside the attenuation so the difference between "almost none"
+     * and "none" is visible.
+     */
+    public static int currentAmount(String bodyName) {
+        Field field = FIELDS.get(bodyName);
+        if (field == null) {
+            return -1;
+        }
+        try {
+            return field.getInt(null);
+        } catch (IllegalAccessException e) {
+            return -1;
+        }
+    }
+
+    /** Extra-Planets' own shipped amount for a body, or -1 if it has none. */
+    public static int baselineAmount(String bodyName) {
+        Integer baseline = BASELINES.get(bodyName);
+        return baseline == null ? -1 : baseline;
+    }
+
     /** Hands Extra-Planets its own radiation amounts back. Called on server stop. */
     public static void restoreAll() {
         for (Map.Entry<String, Field> entry : FIELDS.entrySet()) {

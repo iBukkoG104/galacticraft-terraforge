@@ -280,16 +280,23 @@ public final class PlanetSimulation {
     /**
      * How much of the untouched body's radiation is left, 0 to 1.
      *
-     * <p>Returns 1 — leave it alone — when the untouched body already shields itself completely,
-     * which is Venus with 9000 kPa of atmosphere. There the formula of section 4.2 gives zero
-     * surface radiation at F0, so there is nothing for terraforming to improve, and scaling by a
-     * ratio of zeroes would be meaningless. Extra-Planets irradiates Venus anyway; TerraForge
-     * declines to argue with it rather than inventing a direction of travel.
+     * <p>A body whose untouched atmosphere already blocks everything — Venus, with 9000 kPa — has
+     * a factor of zero at F0, and a ratio of zeroes says nothing. For those bodies the atmospheric
+     * term is frozen at its F0 value and the <b>magnetic</b> term alone drives the result.
+     *
+     * <p>The first version simply left such a body alone, which was wrong in a way that only shows
+     * up at the end of a Venus run: terraforming could then never reduce its radiation, so a Venus
+     * that had been scrubbed, cooled and made breathable went on irradiating the player at
+     * Extra-Planets' full shipped rate — with the radiation gauge hidden, because a breathable
+     * atmosphere hides it. Driving it from the magnetosphere keeps F0 parity exact (an untouched
+     * Venus has no magnetosphere, so it gets Extra-Planets' own number unchanged) and gives the
+     * player the lever that actually fits the story: scrubbing Venus's atmosphere is what removed
+     * its shielding, so a dynamo is what has to replace it.
      */
     private static double radiationAttenuation(PlanetState state, BodyParameters params) {
         double start = radiationFactor(params.getInitialMagnetosphere(), params.getInitialPressure());
         if (start <= 0.0D) {
-            return 1.0D;
+            return clamp(1.0D - clamp(state.getMagnetosphere(), 0.0D, 100.0D) / 100.0D, 0.0D, 1.0D);
         }
         double now = radiationFactor(state.getMagnetosphere(), state.getPressure());
         return clamp(now / start, 0.0D, 1.0D);

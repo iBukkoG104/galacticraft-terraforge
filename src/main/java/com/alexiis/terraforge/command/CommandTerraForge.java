@@ -1,6 +1,7 @@
 package com.alexiis.terraforge.command;
 
 import com.alexiis.terraforge.config.TerraForgeConfig;
+import com.alexiis.terraforge.extraplanets.HazardApplier;
 import com.alexiis.terraforge.galacticraft.AtmosphereApplier;
 import com.alexiis.terraforge.planet.BodyParameters;
 import com.alexiis.terraforge.planet.GasType;
@@ -380,9 +381,14 @@ public final class CommandTerraForge extends CommandBase {
                         + "(capacity %.5f)",
                 state.getVegetationCoverage(), derived.vegetationCeiling, derived.biologicalOxygen,
                 derived.oxygenCapacity));
+        int epNow = HazardApplier.currentAmount(name);
+        int epShipped = HazardApplier.baselineAmount(name);
         reply(sender, TextFormatting.AQUA, String.format(Locale.ROOT,
-                "radiation    %.1f/100 ours; Extra-Planets scaled to %.0f%% of its own value",
-                derived.radiation, derived.radiationAttenuation * 100.0D));
+                "radiation    %.1f/100 ours; Extra-Planets at %s%% of its own %s%% (x%.2f)",
+                derived.radiation,
+                epNow < 0 ? "-" : Integer.toString(epNow),
+                epShipped < 0 ? "-" : Integer.toString(epShipped),
+                derived.radiationAttenuation));
         reply(sender, TextFormatting.AQUA, String.format(Locale.ROOT,
                 "pressure     suit %s at %.3f kPa (threshold %.1f)",
                 derived.pressureSuitUnnecessary ? "NOT needed" : "needed",
