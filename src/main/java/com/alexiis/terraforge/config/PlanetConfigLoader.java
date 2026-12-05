@@ -42,16 +42,24 @@ public final class PlanetConfigLoader {
         public double gravity;
         public double initialMagnetosphere;
         public double initialCoreActivity;
-        public double atmosphericLossBase;
+        public double atmosphericLossFraction;
         public double radiationBase;
+        public double greenhouseSensitivity;
         public int seaLevel;
         public Map<String, Double> initialGases = new LinkedHashMap<>();
     }
 
     public static final class PlanetFile {
-        public int schemaVersion = 1;
+        public int schemaVersion = SCHEMA_VERSION;
         public List<BodyEntry> bodies = new ArrayList<>();
     }
+
+    /**
+     * Bump on any change to the JSON layout, and extend {@link #migrate} to fill the new field in
+     * for files written by an older build. Version 2 added {@code greenhouseSensitivity};
+     * version 3 replaced {@code atmosphericLossBase} with {@code atmosphericLossFraction}.
+     */
+    public static final int SCHEMA_VERSION = 3;
 
     /**
      * Loads the body parameters, creating the file with defaults if it is missing.
@@ -82,6 +90,8 @@ public final class PlanetConfigLoader {
             return new LinkedHashMap<>();
         }
 
+        migrate(parsed, file);
+
         Map<String, BodyParameters> result = new LinkedHashMap<>();
         for (BodyEntry entry : parsed.bodies) {
             if (entry == null || entry.body == null || entry.body.trim().isEmpty()) {
@@ -105,13 +115,79 @@ public final class PlanetConfigLoader {
             }
 
             result.put(name, new BodyParameters(name, entry.baseTemperature, entry.gravity,
-                    entry.initialMagnetosphere, entry.initialCoreActivity, entry.atmosphericLossBase,
-                    entry.radiationBase, entry.seaLevel, gases));
+                    entry.initialMagnetosphere, entry.initialCoreActivity, entry.atmosphericLossFraction,
+                    entry.radiationBase, entry.greenhouseSensitivity, entry.seaLevel, gases));
         }
 
         TerraForge.LOGGER.info("Loaded terraforming parameters for {} celestial bodies: {}",
                 result.size(), result.keySet());
         return result;
+    }
+
+    /**
+     * Brings a file written by an older build up to {@link #SCHEMA_VERSION}, in place, and rewrites
+     * it so the player can see and edit the new fields.
+     *
+     * <p>The alternative — silently substituting a default for a missing field — was rejected: a
+     * body whose greenhouse sensitivity quietly fell back to 1.0 would simply be unbalanced, with
+     * nothing in the file to show why. Unknown bodies do get 1.0, because there is nothing better
+     * to guess, but that is a visible value in the file afterwards rather than an invisible one.
+     *
+     * <p>Version 3 replaced {@code atmosphericLossBase} with {@code atmosphericLossFraction}. The
+     * field was renamed rather than rescaled because its <i>meaning</i> changed, from kilopascals
+     * per step to a fraction of the added atmosphere per step. A rescale would have had to invent
+     * a conversion factor; a rename means an old file simply has no value for the new field, which
+     * is a case the migration already handles correctly.
+     */
+    private static void migrate(PlanetFile parsed, File file) {
+        if (parsed.schemaVersion >= SCHEMA_VERSION) {
+            return;
+        }
+        int from = parsed.schemaVersion;
+        for (BodyEntry entry : parsed.bodies) {
+            if (entry == null || entry.body == null) {
+                continue;
+            }
+            String name = entry.body.trim().toLowerCase();
+            if (entry.greenhouseSensitivity <= 0.0D) {
+                entry.greenhouseSensitivity = defaultGreenhouseSensitivity(name);
+            }
+            if (entry.atmosphericLossFraction <= 0.0D) {
+                entry.atmosphericLossFraction = defaultAtmosphericLossFraction(name);
+            }
+        }
+        parsed.schemaVersion = SCHEMA_VERSION;
+        try (Writer writer = Files.newBufferedWriter(file.toPath(), StandardCharsets.UTF_8)) {
+            GSON.toJson(parsed, writer);
+            TerraForge.LOGGER.info("Migrated {} from schema {} to {}: added greenhouseSensitivity "
+                            + "and replaced atmosphericLossBase with atmosphericLossFraction.",
+                    FILE_NAME, from, SCHEMA_VERSION);
+        } catch (IOException e) {
+            TerraForge.LOGGER.warn("Could not rewrite {} after migrating it from schema {}; the values "
+                    + "are correct for this session but the file still says {}.", FILE_NAME, from, from, e);
+        }
+    }
+
+    /** The shipped sensitivity for a known body, or 1.0 for anything the author added. */
+    private static double defaultGreenhouseSensitivity(String bodyName) {
+        if ("moon".equals(bodyName)) {
+            return 1.6D;
+        }
+        if ("venus".equals(bodyName)) {
+            return 2.3D;
+        }
+        return 1.0D;
+    }
+
+    /** The shipped loss fraction for a known body, or Mars's for anything the author added. */
+    private static double defaultAtmosphericLossFraction(String bodyName) {
+        if ("moon".equals(bodyName)) {
+            return 0.00002D;
+        }
+        if ("venus".equals(bodyName)) {
+            return 0.000002D;
+        }
+        return 0.00001D;
     }
 
     private static void writeDefaults(File dir, File file) {
@@ -144,10 +220,15 @@ public final class PlanetConfigLoader {
         entry.gravity = 0.17D;
         entry.initialMagnetosphere = 0.0D;
         entry.initialCoreActivity = 5.0D;
-        // Low gravity, so atmosphere bleeds away fastest: this is what makes a magnetosphere
-        // genuinely necessary on the Moon rather than optional.
-        entry.atmosphericLossBase = 0.040D;
+        // Lowest gravity of the three, so its atmosphere has the shortest life: with no
+        // magnetosphere an added atmosphere e-folds away in a bit over two hours of play. That is
+        // what makes a magnetosphere genuinely necessary on the Moon rather than optional.
+        entry.atmosphericLossFraction = 0.00002D;
         entry.radiationBase = 80.0D;
+        // Nearly at Earth's distance from the Sun, so a given amount of CO2 warms it harder than
+        // it warms Mars. Needed because the Moon starts 60 C colder and has to arrive at the same
+        // habitable band.
+        entry.greenhouseSensitivity = 1.6D;
         entry.seaLevel = 48;
         return entry;
     }
@@ -159,8 +240,13 @@ public final class PlanetConfigLoader {
         entry.gravity = 0.38D;
         entry.initialMagnetosphere = 0.0D;
         entry.initialCoreActivity = 15.0D;
-        entry.atmosphericLossBase = 0.020D;
+        // Roughly a ten-hour atmospheric lifetime with no magnetosphere at all, against the
+        // 20-40 hour target for a whole planet: felt as a drag on progress, not a wall.
+        entry.atmosphericLossFraction = 0.00001D;
         entry.radiationBase = 55.0D;
+        // Mars is the reference body: its sensitivity is 1.0 and the global coefficients in
+        // TerraForgeConfig.climate are tuned around it.
+        entry.greenhouseSensitivity = 1.0D;
         entry.seaLevel = 48;
         // Already has thin CO2, so the greenhouse effect has something to work with. The nitrogen
         // and argon are traces by pressure but they matter: Galacticraft ships Mars with
@@ -180,8 +266,13 @@ public final class PlanetConfigLoader {
         entry.gravity = 0.90D;
         entry.initialMagnetosphere = 0.0D;
         entry.initialCoreActivity = 60.0D;
-        entry.atmosphericLossBase = 0.005D;
+        // Venus holds on to everything; its scenario is getting rid of an atmosphere, not
+        // keeping one.
+        entry.atmosphericLossFraction = 0.000002D;
         entry.radiationBase = 30.0D;
+        // Twice Earth's sunlight, and the whole Venus scenario is a 440 C cooling job: the
+        // scrubbing has to buy that much temperature back.
+        entry.greenhouseSensitivity = 2.3D;
         entry.seaLevel = 48;
         // Venus inverts the gameplay: the problem is removing atmosphere and heat, not adding it,
         // which is what makes the scrubber branch of the machines worth building.

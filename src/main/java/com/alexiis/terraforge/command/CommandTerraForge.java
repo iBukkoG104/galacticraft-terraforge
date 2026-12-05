@@ -2,10 +2,12 @@ package com.alexiis.terraforge.command;
 
 import com.alexiis.terraforge.config.TerraForgeConfig;
 import com.alexiis.terraforge.galacticraft.AtmosphereApplier;
+import com.alexiis.terraforge.planet.BodyParameters;
 import com.alexiis.terraforge.planet.GasType;
 import com.alexiis.terraforge.planet.PlanetManager;
 import com.alexiis.terraforge.planet.PlanetRegistry;
 import micdoodle8.mods.galacticraft.api.world.AtmosphereInfo;
+import com.alexiis.terraforge.planet.PlanetSimulation;
 import com.alexiis.terraforge.planet.PlanetState;
 import com.alexiis.terraforge.planet.TerraformPhase;
 import net.minecraft.command.CommandBase;
@@ -36,7 +38,8 @@ import java.util.Map;
 public final class CommandTerraForge extends CommandBase {
 
     private static final List<String> SUBCOMMANDS = Arrays.asList(
-            "info", "atmosphere", "list", "load", "set", "gas", "phase", "reset", "reload", "sync");
+            "info", "atmosphere", "derived", "advance", "list", "load", "set", "gas", "phase",
+            "reset", "reload", "sync");
 
     private static final List<String> FIELDS = Arrays.asList(
             "temperature", "magnetosphere", "core", "water", "vegetation", "irreversible");
@@ -48,7 +51,8 @@ public final class CommandTerraForge extends CommandBase {
 
     @Override
     public String getUsage(ICommandSender sender) {
-        return "/terraforge <info|atmosphere|list|load|set|gas|phase|reset|reload|sync> ...";
+        return "/terraforge <info|atmosphere|derived|advance|list|load|set|gas|phase|reset|reload"
+                + "|sync> ...";
     }
 
     @Override
@@ -94,6 +98,12 @@ public final class CommandTerraForge extends CommandBase {
                 PlanetManager.broadcast();
                 reply(sender, TextFormatting.GREEN, "Pushed a state snapshot to all clients.");
                 return;
+            case "derived":
+                this.derived(sender, args.length > 1 ? args[1] : resolveBody(sender));
+                break;
+            case "advance":
+                this.advance(server, sender, args);
+                break;
             case "atmosphere":
                 this.atmosphere(sender, args.length > 1 ? args[1] : null);
                 return;
@@ -328,6 +338,142 @@ public final class CommandTerraForge extends CommandBase {
         afterChange(server, sender, state, "reset to starting values");
     }
 
+    /**
+     * Prints every value the simulation derives rather than stores, with the rates that will move
+     * the planet on the next step.
+     *
+     * <p>This is the instrument the whole milestone is collaudated with. {@code info} shows where
+     * a planet <i>is</i>; this shows where it is <i>going</i> and why, which is the only way to
+     * tell a balance problem from a bug: a temperature that will not rise is a different fault
+     * depending on whether the equilibrium is wrong, the gap is being closed too slowly, or the
+     * greenhouse term is zero because the gas never arrived.
+     */
+    private void derived(ICommandSender sender, @Nullable String bodyName) throws CommandException {
+        PlanetState state = requireState(bodyName);
+        String name = state.getBodyName();
+        BodyParameters params = PlanetRegistry.getParameters(name);
+
+        reply(sender, TextFormatting.GOLD, "=== " + name + ": derived values ===");
+        if (params == null) {
+            reply(sender, TextFormatting.RED, "No entry in planets.json, so nothing can be derived "
+                    + "and this planet will never move.");
+            return;
+        }
+        if (!TerraForgeConfig.simulation.enableDynamics) {
+            reply(sender, TextFormatting.YELLOW, "simulation.enableDynamics is off: the rates below "
+                    + "are what would happen, but nothing is being applied.");
+        }
+
+        PlanetSimulation.Derived derived = PlanetSimulation.derive(state, params);
+        double equilibriumGap = derived.equilibriumTemperature - state.getTemperature();
+
+        reply(sender, TextFormatting.AQUA, String.format(Locale.ROOT,
+                "temperature  %.2f C -> %.2f C  (gap %+.2f, greenhouse %+.2f, albedo %+.2f, ice %.0f%%)",
+                state.getTemperature(), derived.equilibriumTemperature, equilibriumGap,
+                derived.greenhouseDelta, derived.albedoDelta, derived.iceFraction * 100.0D));
+        reply(sender, TextFormatting.AQUA, String.format(Locale.ROOT,
+                "atmosphere   %.3f kPa, losing %.5f kPa/step  (magnetosphere %.1f%%, gravity %.2f)",
+                state.getPressure(), derived.atmosphericLoss, state.getMagnetosphere(),
+                params.getGravity()));
+        reply(sender, TextFormatting.AQUA, String.format(Locale.ROOT,
+                "biology      vegetation %.2f%% of a possible %.2f%%, making %.5f kPa O2/step "
+                        + "(capacity %.5f)",
+                state.getVegetationCoverage(), derived.vegetationCeiling, derived.biologicalOxygen,
+                derived.oxygenCapacity));
+        reply(sender, TextFormatting.AQUA, String.format(Locale.ROOT,
+                "radiation    %.1f/100 ours; Extra-Planets scaled to %.0f%% of its own value",
+                derived.radiation, derived.radiationAttenuation * 100.0D));
+        reply(sender, TextFormatting.AQUA, String.format(Locale.ROOT,
+                "pressure     suit %s at %.3f kPa (threshold %.1f)",
+                derived.pressureSuitUnnecessary ? "NOT needed" : "needed",
+                state.getPressure(), TerraForgeConfig.breathability.pressureSuitSafeKpa));
+
+        // The fourth clause of the point of no return is the one worth spelling out: the three
+        // coverage thresholds are visible in 'info', this one is not visible anywhere else.
+        reply(sender, TextFormatting.WHITE, String.format(Locale.ROOT,
+                "self-sustaining: O2 capacity %.5f %s loss %.5f kPa/step -> %s",
+                derived.oxygenCapacity,
+                derived.oxygenCapacity > derived.atmosphericLoss ? ">" : "<=",
+                derived.atmosphericLoss,
+                derived.oxygenCapacity > derived.atmosphericLoss ? "yes" : "no"));
+        reply(sender, TextFormatting.GRAY, String.format(Locale.ROOT,
+                "phase now %s, values say %s", state.getPhase(), state.evaluatePhase()));
+    }
+
+    /**
+     * Runs the simulation forward by a number of steps at once, for testing without waiting.
+     *
+     * <p>A terraforming run is meant to take tens of hours, which makes the dynamics almost
+     * impossible to check in real time: a temperature relaxation with a thirty-minute time
+     * constant looks like a stationary number. This replays the same {@code step} the tick calls,
+     * the given number of times, so a balance question that would take an evening to answer takes
+     * a second. Phase transitions are evaluated at the end rather than per step, so the chat is
+     * not flooded with every phase a fast-forwarded planet passes through.
+     */
+    private void advance(MinecraftServer server, ICommandSender sender, String[] args)
+            throws CommandException {
+        if (args.length < 2) {
+            throw new WrongUsageException("/terraforge advance <steps> [body]");
+        }
+        int requested = parseInt(args[1], 1, TerraForgeConfig.simulation.maxAdvanceSteps);
+        String bodyName = args.length > 2 ? args[2] : resolveBody(sender);
+        PlanetState state = requireState(bodyName);
+
+        if (!TerraForgeConfig.simulation.enableDynamics) {
+            throw new CommandException("simulation.enableDynamics is off, so advancing would do "
+                    + "nothing. Turn it on first.");
+        }
+        BodyParameters params = PlanetRegistry.getParameters(state.getBodyName());
+        if (params == null) {
+            throw new CommandException("'" + state.getBodyName() + "' has no entry in planets.json.");
+        }
+
+        double temperatureBefore = state.getTemperature();
+        double pressureBefore = state.getPressure();
+        double vegetationBefore = state.getVegetationCoverage();
+        double magnetosphereBefore = state.getMagnetosphere();
+        TerraformPhase phaseBefore = state.getPhase();
+
+        int applied = 0;
+        for (int i = 0; i < requested; i++) {
+            if (!PlanetSimulation.step(state, params)) {
+                // Nothing moved, and nothing will: every later step would read the same values.
+                break;
+            }
+            applied++;
+        }
+
+        TerraformPhase evaluated = state.evaluatePhase();
+        if (evaluated != phaseBefore
+                && !(evaluated.ordinal() < phaseBefore.ordinal() && state.isIrreversible())) {
+            state.setPhase(evaluated);
+            if (evaluated == TerraformPhase.F6) {
+                state.setIrreversible(true);
+            }
+        }
+
+        double seconds = applied * (double) Math.max(1, TerraForgeConfig.simulation.tickInterval) / 20.0D;
+        reply(sender, TextFormatting.GOLD, String.format(Locale.ROOT,
+                "=== %s: advanced %d of %d steps (%.1f minutes of simulated time) ===",
+                state.getBodyName(), applied, requested, seconds / 60.0D));
+        if (applied < requested) {
+            reply(sender, TextFormatting.YELLOW, "Stopped early: the planet had stopped changing. "
+                    + "It is at equilibrium with its current gases and machines.");
+        }
+        reply(sender, TextFormatting.AQUA, String.format(Locale.ROOT,
+                "temperature %.2f -> %.2f C", temperatureBefore, state.getTemperature()));
+        reply(sender, TextFormatting.AQUA, String.format(Locale.ROOT,
+                "pressure    %.3f -> %.3f kPa", pressureBefore, state.getPressure()));
+        reply(sender, TextFormatting.AQUA, String.format(Locale.ROOT,
+                "vegetation  %.2f -> %.2f%%", vegetationBefore, state.getVegetationCoverage()));
+        reply(sender, TextFormatting.AQUA, String.format(Locale.ROOT,
+                "magnetosph. %.2f -> %.2f%%", magnetosphereBefore, state.getMagnetosphere()));
+        reply(sender, phaseBefore == state.getPhase() ? TextFormatting.GRAY : TextFormatting.GREEN,
+                String.format(Locale.ROOT, "phase       %s -> %s", phaseBefore, state.getPhase()));
+
+        this.afterChange(server, sender, state, "advanced");
+    }
+
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
@@ -414,8 +560,10 @@ public final class CommandTerraForge extends CommandBase {
             if (args.length == 3) {
                 return getListOfStringsMatchingLastWord(args, bodies);
             }
-        } else if (("info".equals(sub) || "atmosphere".equals(sub) || "reset".equals(sub)
-                || "load".equals(sub)) && args.length == 2) {
+        } else if ("advance".equals(sub) && args.length == 3) {
+            return getListOfStringsMatchingLastWord(args, bodies);
+        } else if (("info".equals(sub) || "atmosphere".equals(sub) || "derived".equals(sub)
+                || "reset".equals(sub) || "load".equals(sub)) && args.length == 2) {
             return getListOfStringsMatchingLastWord(args, bodies);
         }
 

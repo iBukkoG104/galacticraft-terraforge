@@ -2,6 +2,7 @@ package com.alexiis.terraforge.planet;
 
 import com.alexiis.terraforge.TerraForge;
 import com.alexiis.terraforge.config.TerraForgeConfig;
+import com.alexiis.terraforge.extraplanets.HazardApplier;
 import com.alexiis.terraforge.galacticraft.AtmosphereApplier;
 import com.alexiis.terraforge.network.NetworkHandler;
 import com.alexiis.terraforge.network.PacketPlanetStates;
@@ -60,6 +61,7 @@ public final class PlanetManager {
      */
     public static void clear() {
         AtmosphereApplier.restoreAll();
+        HazardApplier.restoreAll();
         LIVE.clear();
         LAST_SENT.clear();
         tickCounter = 0;
@@ -185,14 +187,21 @@ public final class PlanetManager {
         for (Map.Entry<String, PlanetState> entry : LIVE.entrySet()) {
             PlanetState state = entry.getValue();
 
+            // The dynamics run first, so that everything downstream in this tick sees the values
+            // the planet actually has now rather than the ones it had a second ago.
+            if (PlanetSimulation.step(state, PlanetRegistry.getParameters(state.getBodyName()))) {
+                markDirty(server, state.getBodyName());
+            }
+
             // Push the state into Galacticraft before evaluating the phase, so that a command
             // issued since the last tick is in effect by the time anything reads it. Doing it
             // unconditionally rather than on change is deliberate: it is one small allocation per
             // body per second, and it means nothing can leave the two in disagreement.
             AtmosphereApplier.apply(state);
+            // And the same for Extra-Planets' radiation, which also has to be re-asserted rather
+            // than written once: an Extra-Planets config reload would otherwise undo it silently.
+            HazardApplier.apply(state);
 
-            // M1 has no machines and no dynamics: the tick only keeps the phase consistent with
-            // whatever the values currently are. The rates that move those values arrive with M4.
             TerraformPhase evaluated = state.evaluatePhase();
             TerraformPhase current = state.getPhase();
 

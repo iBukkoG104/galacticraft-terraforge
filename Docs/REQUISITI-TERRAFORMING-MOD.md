@@ -110,6 +110,73 @@ Un oggetto per dimensione, salvato in `WorldSavedData` sul **per-world storage**
 - **Precipitazioni possibili**: `pressure > 55 kPa` **e** `0 < temperature < 45` **e** (`waterCoverage > 2` **o** `H2O` atmosferico > soglia)
 - **Vegetazione sostenibile**: `pressure > 40 kPa` **e** `CO2 > 0.4 kPa` **e** `temperature` tra 0 e 45 **e** `waterCoverage > 4`
 
+> **Verificato in gioco il 2026-12-05 (M3) — cinque formule di questa sezione sono state cambiate, e
+> ciascuna perché misurata.** Le quattro variabili del modello sono retroazionate fra loro, quindi un
+> coefficiente sbagliato non dà un numero sbagliato: dà un pianeta che si distrugge da solo in un modo
+> che sul foglio non si vede. Tutte le modifiche sono in `PlanetSimulation`, con la misura che le ha
+> imposte nel javadoc del metodo corrispondente.
+>
+> 1. **Temperatura: il modello è relativo allo stato F0, non assoluto.** `T_eq = T_base + greenhouse -
+>    albedoPenalty` letto alla lettera fa esplodere Venere all'istante, perché i parametri spediti non
+>    trattano `baseTemperature` come la temperatura senza effetto serra: Venere ha `baseTemperature = 460 °C`,
+>    che **è già** la sua temperatura con effetto serra. Serra e albedo si applicano quindi come
+>    **differenze rispetto allo stato iniziale del corpo**. Effetto collaterale desiderabile: un pianeta
+>    intonso sta esattamente alla sua `baseTemperature` per costruzione, che è la regola di parità F0
+>    seguita da M2.
+> 2. **La sensibilità all'effetto serra è per corpo** (`greenhouseSensitivity` in `planets.json`, nuovo
+>    campo, schema 2). Un `k1` globale è aritmeticamente impossibile: Venere parte da 8700 kPa di CO₂ e va
+>    raffreddata di 440 °C, Marte parte da 0.6 kPa e va scaldata di 80, e passano entrambi per
+>    `k * ln(1 + CO2)`. È anche la forma fisicamente onesta, perché il forcing scala con la costante solare
+>    del corpo. Valori: Luna 1.6, Marte 1.0 (corpo di riferimento), Venere 2.3.
+> 3. **La perdita atmosferica è una frazione, non un valore assoluto in kPa** (`atmosphericLossFraction`,
+>    schema 3; il vecchio `atmosphericLossBase` è stato **rinominato** e non riscalato, perché è cambiato il
+>    significato). Misurato: col valore assoluto spedito, Marte si spoglia di 40 kPa in tredici minuti reali
+>    — più in fretta della costante di tempo della temperatura — quindi l'atmosfera iniettata sparisce prima
+>    di aver scaldato qualcosa e il pianeta è immobile finché non esiste una magnetosfera. Come frazione la
+>    perdita è un decadimento esponenziale: definisce una **pressione d'equilibrio** per ogni portata di
+>    iniezione, invece di un muro. Inoltre **solo l'atmosfera aggiunta evapora**: ogni gas è protetto fino
+>    alla sua pressione parziale iniziale, altrimenti un Marte intonso si spoglia della propria CO₂ nativa
+>    in un quarto di minuto senza che nessuno l'abbia toccato.
+> 4. **F6 richiede anche la respirabilità.** Le quattro clausole della sezione 4.3 non nominano né ossigeno
+>    né temperatura: in prova un pianeta è passato **da F1 a F6** con 20 kPa di CO₂, un po' d'acqua e una
+>    magnetosfera, e poiché F6 impone `irreversible` è rimasto **bloccato lì per sempre**, con la regressione
+>    disattivata e l'etichetta "Stabile" su un mondo irrespirabile. F6 sta sopra F5 nella tabella 4.4, quindi
+>    deve contenerne la condizione.
+> 5. **La quarta clausola di F6 si misura sulla capacità del biosfera, non sul consumo netto di CO₂.**
+>    "La produzione biologica di O₂ supera il tasso di perdita" letta come consumo netto diventa un'affermazione
+>    sulla **scorta di carbonio rimasta**, che su ogni pianeta riuscito va a zero — la respirabilità impone
+>    `CO2 < 1 kPa` — quindi il punto di non ritorno era raggiungibile solo in una finestra di pochi minuti ed
+>    è stato mancato in una prova che pure arrivava a F5 con il 40% di vegetazione. Il carbonio **cicla**: una
+>    foresta lo fissa e la sua decomposizione lo restituisce. La clausola chiede se la biosfera è grande
+>    abbastanza da rimpiazzare ciò che sfugge, che è una proprietà della sua dimensione.
+
+> **Due trappole del modello, chiuse, e la condizione che le tiene chiuse.** Entrambe sono state trovate
+> facendo girare il modello, non ragionandoci sopra, ed entrambe erano il modello che distruggeva la propria
+> condizione di successo.
+>
+> - **La pompa del carbonio non aveva equilibrio.** La vegetazione converte CO₂ in O₂ (sezione 4.3) e la
+>   portava esattamente alla soglia sotto la quale la vegetazione muore, e poi la vegetazione moriva. Aggiunta
+>   la **respirazione**: l'assorbimento netto si annulla linearmente avvicinandosi al minimo
+>   (`biology.carbonDioxideTaperKpa`). E `vegetation.minCarbonDioxide` è scesa da 0.4 a **0.03 kPa**, perché
+>   0.4 è dieci volte la CO₂ terrestre reale (0.042 kPa): con la respirabilità che la tappa a 1 kPa, il
+>   corridoio in cui una pianta vive in aria respirabile era largo mezzo kilopascal.
+> - **La retroazione del ghiaccio era in fuga.** Il guadagno dell'anello è
+>   `iceAlbedoRise * albedoTemperatureSensitivity / (iceFreeTemperature - iceFullyFrozenTemperature)`.
+>   Con la banda -10/+5 implicita nella specifica vale **1.87**: sopra 1 il pianeta è **bistabile**, ha un ramo
+>   ghiacciato e uno temperato e niente in mezzo, e un Marte respirabile due gradi sopra il punto di
+>   ribaltamento è crollato a -29 °C nel momento in cui la vegetazione gli ha convertito la CO₂ che lo teneva
+>   su. Allargata la banda a **-40/+5**: guadagno 0.62, retroazione ancora fortemente autoacceleratoria (28 °C
+>   di escursione) ma non più un precipizio. **TerraForge calcola questo guadagno all'avvio e avvisa se è ≥ 1**,
+>   perché la bistabilità è una cosa legittima da volere e sovrascrivere di nascosto un valore scritto
+>   dall'autore sarebbe peggio che dirgli cosa farà.
+
+> **Trappola operativa, non di codice: cambiare un default `@Config` non cambia un file di config esistente.**
+> Forge legge il file e non sovrascrive mai un valore già presente; riscrive solo i commenti. Durante M3 due
+> misure sono state sprecate su un `general.cfg` che conteneva ancora i vecchi default mentre il commento
+> accanto descriveva i nuovi — lo stesso inciampo di `gasPresenceKpa` in M2. Dopo ogni cambio di default, in
+> sviluppo il file va cancellato e rigenerato. Da tenere presente in M8, quando i default cambieranno in massa:
+> per i giocatori che aggiornano, nessun valore nuovo arriverà da solo.
+
 ### 4.3 Retroazioni biologiche
 
 Quando la vegetazione è sostenibile, cresce verso un massimo determinato da acqua e clima. La vegetazione consuma `CO2` e produce `O2` in proporzione a `vegetationCoverage`. Questa è la pompa che porta il pianeta alla respirabilità **senza** impianti: è il meccanismo che rende possibile il punto di non ritorno.
@@ -432,8 +499,8 @@ src/main/resources/
 | **M0** | Setup | ~~Workspace **RetroFuturaGradle 2.0.3** funzionante con GC ed EP come dipendenze, mod vuota che si carica in gioco~~ — **completata il 2026-12-04**: `./gradlew build` produce `terraforge-1.0.0.jar`, e un server dedicato avvia con 11 mod caricate e `[TerraForge]: TerraForge 1.0.0 loading` nel log. (La stesura originale diceva "ForgeGradle 2.3", in contraddizione con la sezione 3.) |
 | **M1** | Stato planetario | ~~`PlanetState` persistente per Luna/Marte/Venere, comandi di lettura e modifica, sincronizzazione client. Nessuna macchina~~ — **completata il 2026-12-04.** Verificato su server dedicato: stato persistente nel per-world storage (riletto identico dopo riavvio del processo), 9 sottocomandi `/terraforge`, transizioni di fase F0→F5, regressione F5→F2 e blocco della regressione a F6. Parametri dei corpi in `config/terraforge/planets.json`. Il pannello sulla mappa celeste è **verificato a runtime il 2026-12-04**: si vede e si aggiorna dinamicamente su Marte, Venere e Luna, e non appare sui corpi non terraformabili. Nota tecnica: la prima versione disegnava ma era invisibile, perché la mappa celeste imposta la propria proiezione e il proprio depth state con chiamate `GL11` grezze, lasciando sfasata la cache che `GlStateManager` tiene dello stato del driver — una chiamata `GlStateManager` che dovrebbe correggere qualcosa viene inghiottita come no-op. Il pannello ora ricostruisce la proiezione delle GUI con `entityRenderer.setupOverlayRendering()` e imposta ogni stato due volte, grezzo e via `GlStateManager`. Vale per qualsiasi overlay futuro disegnato sopra una GUI di Galacticraft. |
 | **M2** | Respirabilità dinamica | ~~**La milestone critica.** Impostando O₂ e pressione via comando, il giocatore può togliersi il casco su Marte e soffoca se li si riporta a zero~~ — **implementata il 2026-12-04, verificata a livello di API su server dedicato; resta da confermare in gioco con un giocatore in sopravvivenza.** `AtmosphereApplier` costruisce un `AtmosphereInfo` nuovo dal `PlanetState` e lo sostituisce sul `CelestialBody`: ogni tick sul server, e dall'handler di `PacketPlanetStates` sul client, che su server dedicato ha copie proprie di quegli oggetti statici. Gli oggetti originali vengono ripristinati allo stop del server e alla disconnessione del client, perché sono singleton statici che sopravvivono al mondo. **Parità a F0 verificata**: su Luna identica su ogni campo; su Marte e Venere `thermalLevel`, `windLevel`, `isCorrosive`, `isBreathable` e l'insieme dei gas coincidono esattamente con quelli spediti da GC. La `relativeDensity` differisce nel numero (Marte 0.0062 contro 0.1, Venere 88.82 contro 54) ma GC la confronta solo con le soglie 0 e 5, e ogni corpo ricade nello stesso intervallo, quindi il comportamento è identico. **Dinamica verificata**: su Marte con O₂ 21 kPa, N₂ 58 kPa e 12 °C la respirabilità passa a vera e GC concorda, il `thermalLevel` scende da -1.00 a 0.00 (armatura termica non più necessaria, fase F2 della sezione 4.4) e `OXYGEN` entra nella composizione; riportando O₂ a 0 torna tutto falso. Nuovo sottocomando `/terraforge atmosphere [corpo]` che mostra affiancati lo stato attuale di GC e quello originale, eseguibile su entrambi i lati per capire quale dei due dissente. Nota per il test in gioco: `checkOxygen` salta il controllo in creativa, quindi serve la sopravvivenza. |
-| **M3** | Simulazione completa | Temperatura con inerzia, effetto serra, albedo, magnetosfera, nucleo, perdita atmosferica, fasi F0-F6, regressione, punto di non ritorno, aggancio a radiazione e pressione di Extra-Planets. Ogni numero in config, ogni variabile leggibile e pilotabile da comando: **un pianeta va da F0 a F6 in creativa, senza una sola macchina** |
-| **M4** | Macchine | Gas Injector, Atmospheric Scrubber, Monitoring Station e le restanti macchine singole, con GUI, raggio d'azione, registro degli impianti attivi ed energia (vedi 6.1) |
+| **M3** | Simulazione completa | ~~Temperatura con inerzia, effetto serra, albedo, magnetosfera, nucleo, perdita atmosferica, fasi F0-F6, regressione, punto di non ritorno, aggancio a radiazione e pressione di Extra-Planets. Ogni numero in config, ogni variabile leggibile e pilotabile da comando: **un pianeta va da F0 a F6 in creativa, senza una sola macchina**~~ — **completata il 2026-12-05**, verificata su server dedicato in otto sessioni successive. **Criterio soddisfatto**: partendo da Marte intonso, con soli comandi, il pianeta arriva a **F6** in un singolo `advance` e la vegetazione si costruisce da sola dallo 0 al 36.74%; `breathable true`, `precipitation true`, `vegetationSustainable true`, `pointOfNoReturn true`, e Galacticraft concorda (`simulation says breathable true; Galacticraft says true`, `thermal 0.00`, `density 0.7305`, composizione `[OXYGEN, NITROGEN, CO2, METHANE, ARGON]`). **F6 è davvero stabile**: su 30000 passi ulteriori pressione, vegetazione e magnetosfera restano identiche alla quinta cifra e il comando si fermava da sé con `advanced 0 of 15000 steps`, cioè gli impianti si possono spegnere come promette la sezione 4.3. **Parità F0 verificata sui tre corpi**: Luna -120.00 °C, Marte -60.00 °C, Venere 460.00 °C, perdita 0 e nessun passo applicato su un corpo intonso. Radiazione di Extra-Planets pilotata (Marte dal 100% all'1% del proprio valore spedito), pressione annullata sopra la soglia, danno da pressione cancellato per corpo. Due comandi nuovi: `/terraforge derived` mostra tutto ciò che il modello ricava e **dove sta andando** il pianeta, `/terraforge advance <passi>` riavvolge il tempo per collaudare in secondi ciò che in gioco prenderebbe una serata. Le cinque formule cambiate e le due trappole chiuse sono documentate in 4.2; i numeri restano da bilanciare in gioco, che è M8 |
+| **M4** | Macchine | Gas Injector, Atmospheric Scrubber, Monitoring Station e le restanti macchine singole, con GUI, raggio d'azione, registro degli impianti attivi ed energia (vedi 6.1). Nota da M3: la magnetosfera decade verso lo zero quando nulla la alimenta, quindi il Magnetic Field Generator non è una macchina fra le altre ma la condizione per cui qualsiasi atmosfera duri; e il Gas Injector deve dosare il **metano** con granularità fine, perché a fine partita è l'unica fonte di calore disponibile (la respirabilità impone `CO2 < 1 kPa`) |
 | **M5** | Mondo che reagisce | Coda di lavoro, riscrittura biomi, riempimento d'acqua, diffusione vegetazione. Un pianeta diventa visibilmente verde |
 | **M6** | Resa visiva | Cielo, nebbia, nuvole, precipitazioni, aurore, HUD, suoni |
 | **M7** | Multiblocchi | Versione multiblocco di ogni macchina, Comet Deflector Array |

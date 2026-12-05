@@ -213,15 +213,39 @@ public final class PlanetState {
     /**
      * Whether the point of no return has been reached (specification section 4.3).
      *
-     * <p>The fourth clause of the specification — biological oxygen production exceeding the
-     * atmospheric loss rate — needs the loss model that arrives with M4, so it is not evaluated
-     * yet. Until then this checks only the three coverage thresholds, which means F6 is reachable
-     * slightly earlier than it finally will be.
+     * <p>All four clauses are evaluated. The fourth — biological oxygen production exceeding the
+     * atmospheric loss rate — is the one that actually means something: the three coverage
+     * thresholds say the planet looks alive, while this one says it can hold its own atmosphere
+     * without help, which is what makes switching the machines off safe.
+     *
+     * <p><b>Breathability is required as well</b>, which the specification's section 4.3 list does
+     * not say and which was added after a test run went straight from F1 to F6. Nothing in the
+     * four clauses mentions oxygen or temperature, so a planet with 20 kPa of carbon dioxide, some
+     * water and a magnetosphere satisfied all of them while being unbreathable — and because F6
+     * sets {@code irreversible}, it was then locked in that state for good, with regression
+     * disabled and the phase label reading Stable on a planet nobody could stand on. F6 is the
+     * phase above F5 in the section 4.4 table, so it has to contain F5's condition; this makes the
+     * phase ladder actually a ladder.
+     *
+     * <p>If the body's parameters cannot be found the fourth clause is skipped rather than failed.
+     * A body present in the save but missing from {@code planets.json} is a broken configuration,
+     * not a planet that should be denied a phase it has otherwise earned.
      */
     public boolean meetsPointOfNoReturn() {
-        return this.vegetationCoverage >= TerraForgeConfig.pointOfNoReturn.minVegetationCoverage
-                && this.waterCoverage >= TerraForgeConfig.pointOfNoReturn.minWaterCoverage
-                && this.magnetosphere >= TerraForgeConfig.pointOfNoReturn.minMagnetosphere;
+        if (!this.isBreathable()) {
+            return false;
+        }
+        if (this.vegetationCoverage < TerraForgeConfig.pointOfNoReturn.minVegetationCoverage
+                || this.waterCoverage < TerraForgeConfig.pointOfNoReturn.minWaterCoverage
+                || this.magnetosphere < TerraForgeConfig.pointOfNoReturn.minMagnetosphere) {
+            return false;
+        }
+        BodyParameters params = PlanetRegistry.getParameters(this.bodyName);
+        if (params == null) {
+            return true;
+        }
+        PlanetSimulation.Derived derived = PlanetSimulation.derive(this, params);
+        return derived.oxygenCapacity > derived.atmosphericLoss;
     }
 
     /**
